@@ -2,6 +2,9 @@
 
 一键下载 Twitter / X 的图片与视频，支持自定义文件名、下载历史、主题与语言、桌面快捷键与移动端浮动按钮。
 
+> **[点击一键安装 TXD 用户脚本（GitHub Raw）](https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/main/TXD.user.js)**  
+> 备用加速：[通过 jsDelivr 一键安装](https://cdn.jsdelivr.net/gh/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader@main/TXD.user.js)（需提前安装 Tampermonkey / Violentmonkey / Via 等脚本管理器）
+
 当前脚本版本：**26.12.21**  
 作者：**ONO's'Not Organization**  
 协议：**AGPL-3.0**  
@@ -85,6 +88,11 @@ TXD 是一份用户脚本（`TXD.user.js`），在 `twitter.com` / `x.com` 及�
 常见选择：Tampermonkey、Violentmonkey。部分移动浏览器（例如 Via）只要实现了 `GM_download`，脚本会走「交给管理器下载」路径，并且**不会再回退到 blob / 新窗口**，以避免二次触发下载。
 
 ### 安装地址
+
+已安装脚本管理器（如 Tampermonkey、Violentmonkey、Via）的用户可直接点击下方链接触发自动安装：
+
+- **主链接（GitHub Raw）**：[点击一键安装 `TXD.user.js`](https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/main/TXD.user.js)
+- **备用加速（jsDelivr CDN）**：[点击一键安装 `TXD.user.js`](https://cdn.jsdelivr.net/gh/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader@main/TXD.user.js)
 
 脚本头中的安装与更新 URL：
 
