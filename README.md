@@ -2,7 +2,7 @@
 
 一键下载 Twitter / X 的图片与视频，支持自定义文件名、下载历史、主题与语言、桌面快捷键与移动端浮动按钮。
 
-当前脚本版本：**26.09.11**  
+当前脚本版本：**26.12.21**  
 作者：**ONO's'Not Organization**  
 协议：**AGPL-3.0**  
 仓库：[github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader](https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader)  
@@ -57,8 +57,8 @@ TXD 是一份用户脚本（`TXD.user.js`），在 `twitter.com` / `x.com` 及�
 - 左下角（桌面）或右下角可拖动（移动）的历史记录浮动按钮（FAB）
 - 设置面板：文件名模板、历史开关、自动书签、快捷键、主题、语言、历史上限、下载超时
 - 下载时可选自动点击该书签按钮（每条推文会话内只点一次）
-- GraphQL `queryId` 与 `Authorization` Bearer 过期后自动拦截 / 解析 / 重试
-- 桌面键盘快捷键（默认 `D`）下载当前悬停推文或灯箱中的媒体
+- GraphQL `queryId`、`Authorization` Bearer 与 `features` 自动拦截 / 解析 / 重试；内置轻量 LRU 被动响应缓存（`TweetCache`）与纯图片 DOM 直取兜底
+- 桌面键盘快捷键（默认 `D`，自动忽略 `Ctrl`/`Alt`/`Meta` 组合键与输入法组合态）下载当前悬停推文或灯箱中的媒体
 - 浅色 / 深色 / 跟随系统主题；尊重 `prefers-reduced-motion`
 
 **没有的功能（请勿按下列预期使用）：**
@@ -92,7 +92,9 @@ TXD 是一份用户脚本（`TXD.user.js`），在 `twitter.com` / `x.com` 及�
 https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/main/TXD.user.js
 ```
 
-管理器会按同一地址检查更新。安装后打开任意 `https://x.com/*` 或 `https://twitter.com/*` 页面即可；注入时机为 `document-idle`。
+- `@run-at` 为 `document-start`（配合 `unsafeWindow` 提前挂载网络拦截器，UI 在 `DOMContentLoaded` 后初始化）
+- `@icon` 为脚本内置 SVG Data URI，不再请求第三方 favicon 服务
+- 管理器会按同一地址检查更新。安装后打开任意 `https://x.com/*` 或 `https://twitter.com/*` 页面即可。
 
 ### 首次使用建议
 
@@ -112,9 +114,10 @@ https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Do
 | `@name:zh-CN` | TXD-是-推特-或-X-的-下载器 |
 | `@namespace` / `@homepageURL` | 见上文 GitHub 仓库 |
 | `@match` | `https://twitter.com/*`、`https://x.com/*`、`https://mobile.twitter.com/*`、`https://mobile.x.com/*` |
-| `@run-at` | `document-idle` |
+| `@run-at` | `document-start` |
 | `@connect` | `twimg.com` |
-| `@icon` | Google favicon 服务上的 `x.com` 图标 |
+| `@grant` | 新增 `unsafeWindow`（用于在沙箱下拦截页面真实 `fetch` / `XHR`） |
+| `@icon` | 内联 SVG Data URI（无外部请求） |
 | `@license` | AGPL-3.0 |
 
 `@connect twimg.com` 用于跨域拉取媒体（`GM_xmlhttpRequest` / `GM_download`）。GraphQL 请求打在当前主机的 `/i/api/graphql/...`，走页面 `fetch` 与登录 Cookie，不另列 `@connect`。
@@ -136,7 +139,7 @@ https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Do
 - **工具栏按钮**：有媒体的 `article` 上，脚本在操作栏最后的分享按钮后插入克隆节点，把 SVG 换成下载图标。
 - **单张覆盖层**：同一推文匹配到多个 `a[href*="/photo/"]` 或 `a[href*="/video/"]` 时，在每张父节点右下角放 `.tmd-img`。默认隐藏，悬停该媒体、或按钮处于 loading / completed / exist / failed 时显示。
 - **灯箱**：`[role="dialog"]` 内的 article、listitem、以及带 `/status/.../photo|video/` 的链接都会补按钮。
-- **快捷键**：默认字母 `D`（可在设置里改成任意单字符）。下列情况**不触发**：焦点在 `INPUT` / `TEXTAREA` / `SELECT`、正在编辑 `contentEditable`、设置/历史弹窗已打开。目标容器优先为最近 `mouseover` 过的 `article` / `[role="dialog"]` / `div[aria-labelledby]`；无效则退到当前灯箱或第一条 `article`。优先点击悬停中的 `.tmd-img` / `.tmd-media`，否则点该容器里第一个 `.tmd-down`。按钮已在 `loading` 时快捷键不会再点。
+- **快捷键**：默认字母 `D`（可在设置里改成任意单字符）。下列情况**不触发**：按住 `Ctrl`/`Alt`/`Meta`、输入法组合态（`isComposing`）、焦点在 `INPUT` / `TEXTAREA` / `SELECT`、正在编辑 `contentEditable`、设置/历史弹窗已打开。目标容器优先为最近 `mouseover` 过的 `article` / `[role="dialog"]` / `div[aria-labelledby]`；无效则退到当前灯箱或第一条 `article`。优先点击悬停中的 `.tmd-img` / `.tmd-media`，否则点该容器里第一个 `.tmd-down`。按钮已在 `loading` 时快捷键不会再点。
 - **历史 FAB**：固定在左下（`left: 16px; bottom: 24px`），点击打开弹窗。桌面弹窗居中，最大宽度约 850px。点遮罩关闭；打开后 400ms 内忽略遮罩点击，避免误关。
 
 ### 移动端
@@ -149,7 +152,7 @@ https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Do
 
 ### 自动书签
 
-设置开启后，点下载按钮会同时寻找该 `article` 内 `button[data-testid="bookmark"]` 并 `click()`。用内存 `Set` 记住已点过的 `status_id`，同一页面会话内不会对同一条推重复点。灯箱里若没有对应 bookmark 按钮则什么也不做。
+设置开启后，下载判定成功后会自动寻找该 `article` 内 `button[data-testid="bookmark"]` 并 `click()`（失败、404 或 HLS 不支持时不会误加书签）。用内存 `Set` 记住已点过的 `status_id`，同一页面会话内不会对同一条推重复点。灯箱里若没有对应 bookmark 按钮则什么也不做。
 
 ---
 
@@ -159,8 +162,8 @@ https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Do
 |---|---|---|
 | `download` | 可下载 | 开始下载 |
 | `loading` | 请求中 / 排队下载 | 忽略 |
-| `completed` | 本次下载判定成功 | 忽略 |
-| `exist` | 历史里已有该推文 ID | 忽略 |
+| `completed` | 本次下载判定成功 | 弹窗确认后可重新下载 |
+| `exist` | 历史里已有该推文（或对应单张）ID | 弹窗确认后可重新下载 |
 | `failed` | 失败 | 可再点重试（会先进入 loading） |
 
 成功时图标变绿并播放弹出 / 粒子动画。`exist` 不播放粒子。若系统 `prefers-reduced-motion: reduce`，完成动画、粒子和 loading 旋转都会关掉。
@@ -171,7 +174,7 @@ https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Do
 
 ## 设置
 
-打开历史弹窗后点齿轮进入设置。文件名在输入时就会写入存储；点「保存 / 完成」只提示「已保存」并关窗。模板为空时预览报错且完成按钮禁用，不会把空字符串存进去。
+打开历史弹窗后点齿轮进入设置。修改文件名格式时预览即时更新，保存使用 **300ms 防抖**并在失焦或点「关闭」时落盘。模板为空时预览报错且关闭按钮禁用，不会把空字符串存进去。
 
 ### 存储优先级
 
@@ -198,8 +201,9 @@ GM 不可用或抛错时静默落到 localStorage；localStorage 配额满则忽
 | `history_limit` | `historyLimit` | `500` | `100` / `500` / `1000` / `0` | `0` 表示不限制；不在列表中的数字回退 500 |
 | `download_timeout` | `downloadTimeoutMs` | `45000` | `30000` / `45000` / `90000` | 仅桌面设置 UI；非法值回退 45000 |
 | `tmd_fab_pos` | `fabPos` | `null` | `{x:number,y:number}` | 仅移动端拖动 FAB 时写入 |
-| `tmd_query_id` | `queryId` | `2ICDjqPd81tulZcYrtpTuQ` | 字符串 | 自动维护，一般不用手改 |
+| `tmd_query_id` | `queryId` | `2ICDjqPd81tulZcYrtpTuQ` | 字符串 | 自动维护（仅变化时写入），一般不用手改 |
 | `tmd_bearer` | `bearer` | 脚本内置 Bearer | 字符串 | 拦截到页面 Authorization 后覆盖 |
+| `tmd_features` | `features` | `null`（回退内置默认） | JSON 字符串 | 自动从页面 GraphQL 请求捕获最新 `features` |
 | `download_history` | `history` | `[]` | 对象数组 | 见[历史记录](#历史记录) |
 
 历史条数超过上限时**丢掉最旧的**，只留末尾 `limit` 条。旧版本若把历史存成纯字符串 ID，加载时会转成 `{ id, time: null }`。
@@ -224,7 +228,7 @@ GM 不可用或抛错时静默落到 localStorage；localStorage 配额满则忽
 {user-name}_@{user-id}_{status-id}
 ```
 
-最终文件名由 `Utils.buildFilename` 生成：去掉模板里已有的 `.{file-ext}`（若写了），再拼接扩展名。下载时扩展名是占位 `{file-ext}`，随后被实际后缀替换；设置里的预览则用字面量 `.jpg`。
+最终文件名由 `Utils.buildFilename` 生成：去掉模板里已有的 `.{file-ext}`（若写了），再拼接扩展名。**当模板不含 `{index}` 且不含 `{file-name}` 时**，多图整推下载或单张覆盖层下载会自动在扩展名前追加 `-{index}`（如 `-1`、`-2`）防止文件名冲突。下载时扩展名是占位 `{file-ext}`，随后被实际后缀替换（使用 `lastIndexOf('.')` 安全拆分，兼容含多个点的文件名）；设置里的预览则用字面量 `.jpg`。同时仅对模板中实际出现的标签执行日期格式化和正则清洗。
 
 ### 可用标签
 
@@ -389,7 +393,7 @@ JSON 里解包后没有 `legacy`：同样尝试刷新 queryId；仍失败则抛 
 1. **`viaGM`**  
    调用 `GM_download({ url, name, onload, onerror, ontimeout })`。  
    桌面：`onload` 成功；`onerror` / 超时（可 abort）失败。超时时长用设置里的 `downloadTimeoutMs`。  
-   移动端：下一帧就 `finish(true)`（视为已交给系统）；`ontimeout` 也当成功。  
+   - 移动端：给予短期窗口（800ms）监听管理器是否同步抛错或触发 `onerror`，未报错才 `finish(true)`（视为已交给系统）；`ontimeout` 也当成功。  
    **移动端只要走了 GM，无论 ok 与否都不再 blob / openUrl**，避免 Via 等浏览器打出两次下载。
 
 2. **`viaBlob`**  
@@ -416,16 +420,16 @@ JSON 里解包后没有 `legacy`：同样尝试刷新 queryId；仍失败则抛 
 
 ```js
 {
-  id: status_id,          // 推文 ID，也是去重键
-  user: info['user-name'],
+  id: 'status_id' 或 'status_id:index', // 整推记录与单张记录独立去重
+  user: '作者显示名',
   type: medias.length > 1 ? 'Gallery' : (photo|video|gif),
   postTime: Date.parse(tweet.legacy.created_at),
-  time: Date.now(),       // 下载时间
-  thumb: media_url_https + ':small'  // 没有则空串
+  time: Date.now(),                     // 下载时间
+  thumb: 'ABC123.jpg:small'             // 去掉 pbs.twimg.com/media/ 前缀紧凑存储，渲染时自动还原
 }
 ```
 
-同一 `id` 已在 `historyIds` 里则不再追加。关闭「保存下载记录」则整段跳过。
+单张下载只记录 `status_id:index`，不会锁死整条推文或其他未下载的图片；整推下载记录 `status_id`，视作整推已完成。历史写入内置 **400ms 防抖**并在 `pagehide` / 页面隐藏时强制落盘。删除单条记录会直接移除对应 DOM 节点并刷新页面上相关按钮的状态，不再全量重绘表格；缩略图已启用 `loading="lazy"` 与 `decoding="async"`。
 
 ### 桌面表格
 
@@ -452,22 +456,14 @@ JSON 里解包后没有 `legacy`：同样尝试刷新 queryId；仍失败则抛 
 
 X 前端 GraphQL 的 operation hash（`queryId`）和站点用的 Bearer 会变。脚本**不是破解接口**，只是尽量跟页面自己正在用的参数保持一致，避免写死哈希后全站下载失败。
 
-`QueryIdResolver.installNetworkHook()` 在 `init` 最先执行：
+`QueryIdResolver.installNetworkHook()` 在 `document-start` 阶段通过 `unsafeWindow` 最先执行：
 
-- 包装 `window.fetch`：URL 匹配 `/i/api/graphql/{id}/TweetResultByRestId` 则记下 id；请求头里的 `authorization` 若像 Bearer 则记下
-- 包装 `XMLHttpRequest.open/setRequestHeader/send`：同样捕获 URL 与 Authorization
+- 包装 `fetch`：URL 匹配 `/i/api/graphql/...` 时捕获 `queryId`、`features`、`authorization` Bearer；并克隆 GraphQL 响应体（`HomeTimeline`、`TweetDetail`、`UserMedia`、`TweetResultByRestId` 等）交给 `TweetCache.harvest()` 写入内存 LRU 缓存（上限 250 条）。
+- 包装 `XMLHttpRequest.open/setRequestHeader/send`：同样捕获 URL、`features`、Authorization 与响应 JSON。
 
-解析优先级（`resolve`）：
+`TwitterAPI.fetchTweetJson` 会**优先查询 `TweetCache`**，命中时 0 毫秒、0 额外请求；未命中才发起 `TweetResultByRestId`（使用 `URLSearchParams` 编码）。当 GraphQL 全部失败时，纯图片推文还会尝试从页面 DOM 的 `<img>` 中直接提取 `:orig` / `name=orig` 原图地址兜底。
 
-1. 已拦截到的 id（除非 `forceRefresh`）
-2. `performance.getEntriesByType('resource')` 里倒序找同一路径
-3. 存储里的 `tmd_query_id`
-4. 拉取页面上 `script[src*="responsive-web"]` 且像 `main.*.js` 的前 3 个，正则找 `TweetResultByRestId` 的 `queryId`
-5. 仍没有则用内置 `DEFAULT_QUERY_ID`
-
-Bearer：拦截值 > 存储 `tmd_bearer` > 脚本内置 `Config.AUTH_TOKEN`。若本次请求用的 Bearer 与存储不同会写回存储。成功的 queryId 也会写回。
-
-内置 Bearer 与默认 queryId 只是启动兜底，随后应以页面真实请求为准。
+所有存储写入（`queryId`、`bearer`、`features`）均带脏检查，仅在值变化时才落盘。
 
 ---
 
@@ -530,7 +526,7 @@ flowchart LR
 
 同一 `article` 若 `data-tmd-status` 与当前解析出的 status id 不一致（虚拟列表复用），会拆掉旧按钮再绑。
 
-识别「这条推有媒体」的选择器包括：`a[href*="/photo/1"]`、进度条、播放按钮、敏感内容设置链接、旧版 `media-image-container` 等。没有这些节点时**不插入工具栏下载按钮**（纯文字推不会出现下载）。
+识别「这条推有媒体」的选择器包括：`a[href*="/photo/1"]`、`a[href*="/video/"]`、`div[data-testid="videoPlayer"]`、播放按钮、敏感内容设置链接、旧版 `media-image-container` 等（已移除易误判投票/加载条的 `div[role="progressbar"]`）。没有这些节点时**不插入工具栏下载按钮**（纯文字推不会出现下载）。
 
 ---
 
@@ -541,8 +537,9 @@ flowchart LR
 | 代码 | 中文 | 英文 | 典型原因 |
 |---|---|---|---|
 | `API_ERROR` | 接口请求失败 | API request failed | GraphQL HTTP 失败 |
-| `API_EXPIRED` | 接口已过期，正在重试… | API expired, retrying… | 解包不到 `legacy`（字典里带「正在重试」，实际抛给 UI 时通常已重试过） |
+| `API_EXPIRED` | 接口已过期，请刷新页面重试 | API expired, please refresh the page | 解包不到 `legacy` 且刷新 `queryId` 仍失败 |
 | `MEDIA_NOT_FOUND` | 未找到媒体 | No media found | 无 photo/video，或单张下标越界 |
+| `HLS_NOT_SUPPORTED` | 暂不支持 HLS/m3u8 视频流 | HLS/m3u8 video is not supported yet | 推文仅提供 m3u8 流 |
 | `ERROR` | 下载失败 | Download failed | 全部任务失败等 |
 | `TIMEOUT` | 下载超时 | Download timed out | 桌面 GM/blob 超时 |
 | `PARTIAL` | 部分文件下载失败 | Some files failed to download | 桌面多文件部分失败 |
@@ -617,7 +614,7 @@ flowchart LR
 
 **按钮显示已下载（灰色完成）但本地没有文件**
 
-- `exist` 只表示历史里有这个 ID，不校验磁盘。删掉该条历史后按钮会回到可下载。
+- `exist` / `completed` 只表示历史里有对应记录，不校验磁盘；点击后可通过确认框直接重下，删掉历史后页面按钮也会即时恢复为可下载。
 
 ---
 

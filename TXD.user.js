@@ -2,9 +2,9 @@
 // @name         TXD-s-Twitter-or-X-s-Downloader
 // @name:zh-CN   TXD-是-推特-或-X-的-下载器
 // @namespace    https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader
-// @version      26.09.11
-// @description  One-click download of images/videos from Twitter/X, with custom filenames and history.
-// @description:zh-CN 一键下载 Twitter/X 图片和视频，支持自定义文件名和下载历史记录。
+// @version      26.12.21
+// @description  One-click download of images/videos from Twitter/X, with custom filenames, passive API cache, and history.
+// @description:zh-CN 一键下载 Twitter/X 图片和视频，支持被动接口缓存、自定义文件名与下载历史记录。
 // @author       ONO's'Not Organization
 // @homepageURL  https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader
 // @supportURL   https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/issues
@@ -13,9 +13,10 @@
 // @match        https://x.com/*
 // @match        https://mobile.twitter.com/*
 // @match        https://mobile.x.com/*
-// @icon         https://www.google.com/s2/favicons?sz=64&domain=x.com
-// @run-at       document-idle
+// @icon         data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231C1B1F' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 11l5 5 5-5M12 4v12'/%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3C/svg%3E
+// @run-at       document-start
 // @connect      twimg.com
+// @grant        unsafeWindow
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_download
@@ -31,6 +32,8 @@
 // Based on ShanksSU: https://github.com/ShanksSU/twitter-media-downloader
 // Original code remains licensed under MIT. Modifications and this combined work are licensed under AGPL-3.0.
 
+const PAGE_WIN = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+
 class Config {
     static AUTH_TOKEN = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
     static defaultFilename = '{user-name}_@{user-id}_{status-id}';
@@ -39,6 +42,65 @@ class Config {
     static DEFAULT_QUERY_ID = '2ICDjqPd81tulZcYrtpTuQ';
     static QUERY_ID_STORAGE_KEY = 'tmd_query_id';
     static BEARER_STORAGE_KEY = 'tmd_bearer';
+    static FEATURES_STORAGE_KEY = 'tmd_features';
+    static THUMB_PREFIX = 'https://pbs.twimg.com/media/';
+    static CACHE_MAX_SIZE = 250;
+    static PAGE_SIZE = 80;
+
+    static INVALID_CHARS = Object.freeze({
+        '\n': '　', '\t': '　', '\\': '⧹', '/': '⧸', '|': '｜', ':': '꞉',
+        '*': '＊', '?': '？', '"': '″', '<': '＜', '>': '＞',
+        '\u200b': '', '\u200c': '', '\u200d': '', '\u2060': '', '\ufeff': '', '🔞': ''
+    });
+
+    static INVALID_CHARS_RE = /[\n\t\\/|<>*?:"]|[\u200b-\u200d\u2060\ufeff]|🔞/g;
+    static INVALID_DATE_CHARS_RE = /[\\/|<>*?:"]/g;
+    static DATE_TOKEN_RE = /(YY(YY)?|MMM?|DD|hh|mm|ss|h2|ap)/g;
+    static TAG_RE = /{([^{}:]+)(:[^{}]+)?}/g;
+    static TCO_RE = /\s*https:\/\/t\.co\/\w+/g;
+    static MEDIA_SIZE_RE = /:(orig|large|medium|small)$/;
+    static GRAPHQL_QID_RE = /\/i\/api\/graphql\/([^/]+)\/TweetResultByRestId/;
+    static GRAPHQL_ANY_RE = /\/i\/api\/graphql\/[^/]+\/(TweetResultByRestId|TweetDetail|HomeTimeline|HomeLatestTimeline|UserTweets|UserTweetsAndReplies|UserMedia|Likes|Bookmarks|SearchTimeline|ListLatestTweetsTimeline)/;
+    static STATUS_MEDIA_INDEX_RE = /\/(?:photo|video)\/(\d+)/;
+
+    static MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+    static DEFAULT_FEATURES = {
+        articles_preview_enabled: true,
+        c9s_tweet_anatomy_moderator_badge_enabled: true,
+        communities_web_enable_tweet_community_results_fetch: false,
+        creator_subscriptions_quote_tweet_preview_enabled: false,
+        creator_subscriptions_tweet_preview_api_enabled: false,
+        freedom_of_speech_not_reach_fetch_enabled: true,
+        graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
+        longform_notetweets_consumption_enabled: true,
+        longform_notetweets_inline_media_enabled: true,
+        longform_notetweets_rich_text_read_enabled: true,
+        premium_content_api_read_enabled: false,
+        profile_label_improvements_pcf_label_in_post_enabled: true,
+        responsive_web_edit_tweet_api_enabled: false,
+        responsive_web_enhance_cards_enabled: false,
+        responsive_web_graphql_exclude_directive_enabled: false,
+        responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+        responsive_web_graphql_timeline_navigation_enabled: false,
+        responsive_web_grok_analysis_button_from_backend: false,
+        responsive_web_grok_analyze_button_fetch_trends_enabled: false,
+        responsive_web_grok_analyze_post_followups_enabled: false,
+        responsive_web_grok_image_annotation_enabled: false,
+        responsive_web_grok_share_attachment_enabled: false,
+        responsive_web_grok_show_grok_translated_post: false,
+        responsive_web_jetfuel_frame: false,
+        responsive_web_media_download_video_enabled: false,
+        responsive_web_twitter_article_tweet_consumption_enabled: true,
+        rweb_tipjar_consumption_enabled: true,
+        rweb_video_screen_enabled: false,
+        standardized_nudges_misinfo: true,
+        tweet_awards_web_tipping_enabled: false,
+        tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+        tweetypie_unmention_optimization_enabled: false,
+        verified_phone_label_enabled: false,
+        view_counts_everywhere_api_enabled: true
+    };
 
     static language = {
         en: {
@@ -48,16 +110,18 @@ class Config {
             toggle_theme: 'Theme', language: 'Language', load_more: 'Load more',
             theme_auto: 'Auto', theme_light: 'Light', theme_dark: 'Dark',
             toast_open_url: 'Opened media URL. Use system download or long-press to save.',
+            redownload_confirm: 'Already in history. Download again?',
             errors: {
                 API_ERROR: 'API request failed',
-                API_EXPIRED: 'API expired, retrying…',
+                API_EXPIRED: 'API expired, please refresh the page',
                 MEDIA_NOT_FOUND: 'No media found',
+                HLS_NOT_SUPPORTED: 'HLS/m3u8 video is not supported yet',
                 ERROR: 'Download failed',
                 TIMEOUT: 'Download timed out',
                 PARTIAL: 'Some files failed to download'
             },
             dialog: {
-                title: 'Download Settings', save: 'Save', done: 'Done', save_history: 'Remember download history',
+                title: 'Download Settings', close: 'Close', save_history: 'Remember download history',
                 auto_bookmark: 'Auto Bookmark on Download', clear_history: 'Clear All History',
                 clear_confirm: 'Clear all download history?', pattern: 'File Name Pattern', preview: 'Preview:',
                 empty_pattern: 'Pattern cannot be empty.', reset: '(Reset)', shortcut: 'Keyboard Shortcut:',
@@ -65,7 +129,7 @@ class Config {
                 history_limit: 'History limit:', download_timeout: 'Download timeout:',
                 history_unlimited: 'Unlimited',
                 timeout_30s: '30 sec', timeout_45s: '45 sec', timeout_90s: '90 sec',
-                pattern_hint: 'Advanced: {date-time:YYYYMMDD}, {date-time-local:…}, {full-text:50}',
+                pattern_hint: 'Changes auto-save. Advanced: {date-time:YYYYMMDD}, {date-time-local:…}, {full-text:50}',
                 tags: {
                     '{user-name}': 'User Name', '{user-id}': 'User ID', '{status-id}': 'Tweet ID',
                     '{date-time}': 'Time (UTC)', '{date-time-local}': 'Time (Local)', '{full-text}': 'Full Text',
@@ -86,16 +150,18 @@ class Config {
             toggle_theme: '主题', language: '语言', load_more: '加载更多',
             theme_auto: '跟随系统', theme_light: '浅色', theme_dark: '深色',
             toast_open_url: '已打开媒体链接，请用系统下载或长按保存。',
+            redownload_confirm: '该内容已在历史记录中，是否重新下载？',
             errors: {
                 API_ERROR: '接口请求失败',
-                API_EXPIRED: '接口已过期，正在重试…',
+                API_EXPIRED: '接口已过期，请刷新页面重试',
                 MEDIA_NOT_FOUND: '未找到媒体',
+                HLS_NOT_SUPPORTED: '暂不支持 HLS/m3u8 视频流',
                 ERROR: '下载失败',
                 TIMEOUT: '下载超时',
                 PARTIAL: '部分文件下载失败'
             },
             dialog: {
-                title: '下载设置', save: '保存', done: '完成', save_history: '保存下载记录',
+                title: '下载设置', close: '关闭', save_history: '保存下载记录',
                 auto_bookmark: '下载时自动加入书签', clear_history: '清除全部记录',
                 clear_confirm: '确认要清除下载记录？', pattern: '文件名格式', preview: '预览:',
                 empty_pattern: '文件名格式不能为空。', reset: '(重置)', shortcut: '快捷键设定:',
@@ -103,7 +169,7 @@ class Config {
                 history_limit: '历史保留:', download_timeout: '下载超时:',
                 history_unlimited: '不限制',
                 timeout_30s: '30秒', timeout_45s: '45秒', timeout_90s: '90秒',
-                pattern_hint: '高级语法: {date-time:YYYYMMDD}、{date-time-local:…}、{full-text:50}',
+                pattern_hint: '修改自动保存。高级语法: {date-time:YYYYMMDD}、{date-time-local:…}、{full-text:50}',
                 tags: {
                     '{user-name}': '用户名称', '{user-id}': '用户账号', '{status-id}': '推文 ID',
                     '{date-time}': '时间 (UTC)', '{date-time-local}': '时间 (本地)', '{full-text}': '推文内文',
@@ -121,7 +187,49 @@ class Config {
 
     static logIconUri = `data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'%3E%3C/path%3E%3Cpolyline points='14 2 14 8 20 8'%3E%3C/polyline%3E%3Cline x1='16' y1='13' x2='8' y2='13'%3E%3C/line%3E%3Cline x1='16' y1='17' x2='8' y2='17'%3E%3C/line%3E%3Cpolyline points='10 9 9 9 8 9'%3E%3C/polyline%3E%3C/svg%3E`;
 
-    static media_btn_css = `
+    // 全局 SVG Symbol 定义池：避免页面上几百个按钮重复复制相同 path 节点
+    static svgSymbols = `
+        <svg id="tmd-svg-defs" width="0" height="0" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;">
+            <defs>
+                <g id="tmd-sym-download">
+                    <path d="M7 11l5 5 5-5M12 4v12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                </g>
+                <g id="tmd-sym-completed">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                    <polyline points="8 11 11 14 17 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+                <g id="tmd-sym-loading">
+                    <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity="0.3"/>
+                    <path d="M12 2a10 10 0 0 1 10 10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+                </g>
+                <g id="tmd-sym-failed">
+                    <circle cx="12" cy="12" r="11" fill="#f33" stroke="currentColor" stroke-width="2" opacity="0.8"/>
+                    <path d="M14.5 7.5l-5 9M9.5 7.5l5 9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+                </g>
+            </defs>
+        </svg>
+    `;
+
+    static svgUse = `
+        <g class="download"><use href="#tmd-sym-download"/></g>
+        <g class="completed"><use href="#tmd-sym-completed"/></g>
+        <g class="loading"><use href="#tmd-sym-loading"/></g>
+        <g class="failed"><use href="#tmd-sym-failed"/></g>
+    `;
+
+    static icon_svg = {
+        back: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>`,
+        settings: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`,
+        clear: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`,
+        close: `<svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
+        sun: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`,
+        moon: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`,
+        auto: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a10 10 0 0 1 0 20z" fill="currentColor"></path></svg>`
+    };
+
+    static getCss() {
+        return `
         html.tmd-theme-light {
             --tmd-bg: #FFFFFF; --tmd-surface: #F5F5F5; --tmd-on: #1C1B1F; --tmd-muted: #5F5F5F;
             --tmd-outline: #E6E6E6; --tmd-primary: #1C1B1F; --tmd-on-primary: #FFFFFF;
@@ -151,59 +259,33 @@ class Config {
         .tmd-down.tmd-media:not(:hover) > div > div,
         .tmd-down.tmd-img:not(:hover) > div > div {filter: drop-shadow(0 0 1px #000);}
         .tmd-down g {display: none;}
-        .tmd-down.download g.download, .tmd-down.completed g.completed, .tmd-down.exist g.completed, .tmd-down.loading g.loading,.tmd-down.failed g.failed {display: unset;}
+        .tmd-down.download g.download, .tmd-down.completed g.completed, .tmd-down.exist g.completed, .tmd-down.loading g.loading, .tmd-down.failed g.failed {display: unset;}
         .tmd-down.exist svg {color: #5F5F5F;}
-        .tmd-down.loading svg {animation: spin 1s linear infinite; color: #5F5F5F;}
-        @keyframes spin {0% {transform: rotate(0deg);} 100% {transform: rotate(360deg);}}
+        .tmd-down.loading svg {animation: tmd-spin 1s linear infinite; color: #5F5F5F;}
+        @keyframes tmd-spin {0% {transform: rotate(0deg);} 100% {transform: rotate(360deg);}}
         @keyframes tmd-pop-anim {
             0% { transform: scale(0.8); opacity: 0; }
             100% { transform: scale(1); opacity: 1; }
         }
-        @keyframes tmd-burst-anim {
-            0% {
-                box-shadow:
-                    0 -8px 0 0 #00A86B, 6px -6px 0 0 #F9A825,
-                    8px 0 0 0 #00A86B,  6px 6px 0 0 #F9A825,
-                    0 8px 0 0 #00A86B,  -6px 6px 0 0 #F9A825,
-                    -8px 0 0 0 #00A86B, -6px -6px 0 0 #F9A825;
-                opacity: 1;
-                transform: translate(-50%, -50%) scale(0.6);
-            }
-            100% {
-                box-shadow:
-                    0 -22px 0 0 #00A86B, 16px -16px 0 0 #F9A825,
-                    22px 0 0 0 #00A86B,  16px 16px 0 0 #F9A825,
-                    0 22px 0 0 #00A86B,  -16px 16px 0 0 #F9A825,
-                    -22px 0 0 0 #00A86B, -16px -16px 0 0 #F9A825;
-                opacity: 0;
-                transform: translate(-50%, -50%) scale(1);
-            }
+        @keyframes tmd-ring-anim {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0.9; }
+            100% { transform: translate(-50%, -50%) scale(2.1); opacity: 0; }
         }
         .tmd-down.completed svg {
             color: #00A86B;
-            animation: tmd-pop-anim 450ms cubic-bezier(0.05, 0.7, 0.1, 1) forwards;
+            animation: tmd-pop-anim 400ms cubic-bezier(0.05, 0.7, 0.1, 1) forwards;
         }
-        .tmd-down.completed:hover div:first-child:not(:last-child) {
-            background-color: rgba(0, 168, 107, 0.12);
-        }
+        .tmd-down.completed:hover div:first-child:not(:last-child) { background-color: rgba(0, 168, 107, 0.12); }
         .tmd-down.completed::after {
-            content: '';
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            width: 4px;
-            height: 4px;
-            border-radius: 50%;
-            transform: translate(-50%, -50%);
-            animation: tmd-burst-anim 500ms cubic-bezier(0.05, 0.7, 0.1, 1) forwards;
-            pointer-events: none;
-            z-index: 2;
+            content: ''; position: absolute; top: 50%; left: 50%; width: 18px; height: 18px;
+            border-radius: 50%; border: 2px solid #00A86B; pointer-events: none; z-index: 2;
+            will-change: transform, opacity;
+            animation: tmd-ring-anim 450ms cubic-bezier(0.05, 0.7, 0.1, 1) forwards;
         }
         .tmd-down.exist::after { content: none; animation: none; }
         @media (prefers-reduced-motion: reduce) {
-            .tmd-down.completed svg { animation: none; }
+            .tmd-down.completed svg, .tmd-down.loading svg { animation: none; }
             .tmd-down.completed::after { display: none; }
-            .tmd-down.loading svg { animation: none; }
         }
         .tmd-down.tmd-img {bottom: 0; display: none !important; z-index: 5;}
         .tmd-down.tmd-img > div {background-color: rgba(255,255,255, 0.6);}
@@ -230,9 +312,6 @@ class Config {
             box-shadow: 0 2px 8px rgba(0,0,0,0.18);
         }
         .tmd-toast.show { opacity: 1; }
-    `;
-
-    static modal_structure_css = `
         .tmd-modal-wrapper {position: fixed; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.4); z-index: 10000; display: flex; justify-content: center; align-items: center;}
         .tmd-mobile .tmd-modal-wrapper {align-items: flex-end;}
         .tmd-modal-dialog {background-color: var(--tmd-bg, #fff); border-radius: 16px; width: 850px; max-width: 95vw; display: flex; flex-direction: column; color: var(--tmd-on, #1C1B1F); font-family: sans-serif; overflow: hidden; box-shadow: 0 4px 16px rgba(0,0,0,0.18);}
@@ -246,7 +325,6 @@ class Config {
         .tmd-icon-btn {cursor: pointer; display: flex; align-items: center; color: var(--tmd-muted, #5F5F5F); background: none; border: none; padding: 0; min-width: 40px; min-height: 40px; justify-content: center; border-radius: 20px;}
         .tmd-icon-btn:hover {color: var(--tmd-on, #1C1B1F); background: rgba(28,27,31,0.08);}
         .tmd-icon-btn.danger {color: var(--tmd-danger, #B3261E);}
-        .tmd-icon-btn.danger:hover {color: var(--tmd-danger, #B3261E);}
         .tmd-modal-content, .tmd-modal-settings {overflow-y: auto; max-height: 60vh;}
         .tmd-mobile .tmd-modal-content, .tmd-mobile .tmd-modal-settings {max-height: 60dvh;}
         .tmd-modal-content {padding: 0;}
@@ -257,56 +335,37 @@ class Config {
         .tmd-modal-content::-webkit-scrollbar-thumb, .tmd-table-wrapper::-webkit-scrollbar-thumb {background: var(--tmd-outline, #E6E6E6); border-radius: 4px;}
         select.tmd-lang-select { background: var(--tmd-bg, #fff); color: var(--tmd-on, #1C1B1F); border: 1px solid var(--tmd-outline, #E6E6E6); border-radius: 8px; padding: 6px 8px; font-size: 13px; outline: none; cursor: pointer; font-weight: bold; min-height: 40px; }
         .tmd-mobile select.tmd-lang-select, .tmd-mobile .tmd-option-select, .tmd-mobile .tmd-textarea {font-size: 16px;}
-    `;
-
-    static history_log_css = `
         .tmd-history-btn {position: fixed; left: 16px; bottom: 24px; color: var(--tmd-on, #1C1B1F); background: var(--tmd-bg, #fff); border: 1px solid var(--tmd-outline, #E6E6E6); border-radius: 16px; padding: 4px; display: flex; align-items: center; cursor: pointer; z-index: 9999; box-shadow: 0 2px 8px rgba(0,0,0,0.16); font: inherit; appearance: none; -webkit-appearance: none;}
         .tmd-history-btn.tmd-fab-hidden {display: none !important;}
         .tmd-fab-icon {width: 32px; height: 16px; margin: 0 8px; flex-shrink: 0; background-position: center; background-repeat: no-repeat; background-size: contain; background-image:url("${Config.logIconUri}");}
         .tmd-mobile .tmd-history-btn {position: fixed; left: auto; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px) + 104px); width: 48px; height: 48px; min-width: 48px; min-height: 48px; border-radius: 50%; padding: 0; justify-content: center; touch-action: none;}
         .tmd-mobile .tmd-fab-icon {margin: 0; width: 22px; height: 22px;}
         .tmd-history-btn:hover {background: var(--tmd-surface, #F5F5F5);}
-
         .tmd-table-wrapper { width: 100%; overflow-x: auto; }
-        .tmd-table { width: max-content; min-width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; font-family: sans-serif; white-space: nowrap; }
-        .tmd-table th, .tmd-table td { border-bottom: 1px solid var(--tmd-outline, #E6E6E6); vertical-align: middle; }
-
-        .tmd-table td {
-            padding: 10px 15px;
-            max-width: 10px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
-        .tmd-table td:last-child { max-width: none; overflow: visible; }
-        .tmd-table th { background: var(--tmd-surface, #F5F5F5); color: var(--tmd-muted, #5F5F5F); position: sticky; top: 0; z-index: 10; font-weight: bold; padding: 0; }
-        .tmd-table th:nth-child(1) .tmd-th-inner { width: 65px; }
-        .tmd-table th:nth-child(2) .tmd-th-inner { width: 140px; }
-        .tmd-table th:nth-child(3) .tmd-th-inner { width: 70px; }
-        .tmd-table th:nth-child(4) .tmd-th-inner { width: 130px; }
-        .tmd-table th:nth-child(5) .tmd-th-inner { width: 130px; }
-        .tmd-table th:nth-child(6) .tmd-th-inner { width: 120px; }
-
-        .tmd-th-inner { overflow: hidden; padding: 10px 15px; min-width: 40px; display: block; box-sizing: border-box; }
+        .tmd-table { width: 100%; min-width: 680px; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: 13px; font-family: sans-serif; white-space: nowrap; }
+        .tmd-table th, .tmd-table td { border-bottom: 1px solid var(--tmd-outline, #E6E6E6); vertical-align: middle; padding: 10px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tmd-table th { background: var(--tmd-surface, #F5F5F5); color: var(--tmd-muted, #5F5F5F); position: sticky; top: 0; z-index: 10; font-weight: bold; }
+        .tmd-table th:nth-child(1) { width: 72px; }
+        .tmd-table th:nth-child(2) { width: 160px; }
+        .tmd-table th:nth-child(3) { width: 80px; }
+        .tmd-table th:nth-child(4) { width: 135px; }
+        .tmd-table th:nth-child(5) { width: 135px; }
+        .tmd-table th:nth-child(6) { width: 145px; }
+        .tmd-table td:last-child { overflow: visible; }
         .tmd-table tbody tr:hover { background: var(--tmd-surface, #F5F5F5); }
         .tmd-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; background: var(--tmd-surface, #F5F5F5); display: block; }
         .tmd-action-btn { background: var(--tmd-surface, #F5F5F5); border: 1px solid var(--tmd-outline, #E6E6E6); padding: 8px 14px; border-radius: 20px; cursor: pointer; color: var(--tmd-on, #1C1B1F); font-size: 12px; margin-right: 6px; font-weight: bold; min-height: 40px; }
         .tmd-action-btn:hover { filter: brightness(0.96); }
-        .tmd-action-btn.del { color: var(--tmd-danger, #B3261E); border-color: var(--tmd-outline, #E6E6E6); background: transparent; }
+        .tmd-action-btn.del { color: var(--tmd-danger, #B3261E); background: transparent; }
         .tmd-action-btn.del:hover { background: rgba(179, 38, 30, 0.08); }
-
         .tmd-card-list { display: flex; flex-direction: column; }
-        .tmd-card { display: flex; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--tmd-outline, #E6E6E6); align-items: center; }
+        .tmd-card { display: flex; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--tmd-outline, #E6E6E6); align-items: center; cursor: pointer; }
         .tmd-card-body { flex: 1; min-width: 0; }
         .tmd-card-user { font-weight: bold; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .tmd-card-meta { font-size: 12px; color: var(--tmd-muted, #5F5F5F); margin-top: 4px; }
         .tmd-card-actions { display: flex; flex-direction: column; gap: 6px; }
         .tmd-card-actions .tmd-action-btn { margin-right: 0; min-height: 40px; }
         .tmd-load-more { display: none; width: calc(100% - 32px); margin: 12px 16px 16px; min-height: 40px; border: 1px solid var(--tmd-outline, #E6E6E6); border-radius: 12px; background: var(--tmd-surface, #F5F5F5); color: var(--tmd-on, #1C1B1F); font-weight: bold; font-size: 14px; cursor: pointer; }
-    `;
-
-    static settings_form_css = `
         .tmd-checkbox-label {display: flex; align-items: center; margin-bottom: 20px; cursor: pointer; font-size: 15px;}
         .tmd-checkbox-label input {margin-right: 10px; cursor: pointer; width: 18px; height: 18px;}
         .tmd-pattern-header {display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 8px;}
@@ -339,36 +398,8 @@ class Config {
         .tmd-option-select { background: var(--tmd-bg, #fff); color: var(--tmd-on, #1C1B1F); border: 1px solid var(--tmd-outline, #E6E6E6); border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none; cursor: pointer; font-weight: bold; min-width: 120px; min-height: 40px; }
         .tmd-pattern-hint { margin-top: 8px; font-size: 12px; color: var(--tmd-muted, #5F5F5F); line-height: 1.4; }
         .tmd-btn-clear-history { margin-top: 8px; padding: 10px 16px; background: transparent; color: var(--tmd-danger, #B3261E); border: 1px solid var(--tmd-outline, #E6E6E6); border-radius: 20px; cursor: pointer; font-weight: bold; font-size: 14px; min-height: 40px; }
-    `;
-
-    static svg = `
-        <g class="download">
-            <path d="M7 11l5 5 5-5M12 4v12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-        </g>
-        <g class="completed">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-            <polyline points="8 11 11 14 17 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        </g>
-        <g class="loading">
-            <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity="0.3"/>
-            <path d="M12 2a10 10 0 0 1 10 10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-        </g>
-        <g class="failed">
-            <circle cx="12" cy="12" r="11" fill="#f33" stroke="currentColor" stroke-width="2" opacity="0.8"/>
-            <path d="M14.5 7.5l-5 9M9.5 7.5l5 9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
-        </g>
-    `;
-
-    static icon_svg = {
-        back: `<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>`,
-        settings: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`,
-        clear: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`,
-        close: `<svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
-        sun: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`,
-        moon: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`,
-        auto: `<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a10 10 0 0 1 0 20z" fill="currentColor"></path></svg>`
-    };
+        `;
+    }
 }
 
 class EnvDetect {
@@ -398,8 +429,7 @@ class StorageCompat {
         }
         try {
             const raw = localStorage.getItem(StorageCompat.PREFIX + key);
-            if (raw == null) return defaultValue;
-            return JSON.parse(raw);
+            return raw == null ? defaultValue : JSON.parse(raw);
         } catch (e) {
             return defaultValue;
         }
@@ -430,82 +460,91 @@ class StorageCompat {
 class Utils {
     static getCookie() {
         const cookies = {};
-        document.cookie.split(';').forEach(n => {
+        const raw = document.cookie || '';
+        for (const n of raw.split(';')) {
             const i = n.indexOf('=');
-            if (i < 0) return;
+            if (i < 0) continue;
             const key = n.slice(0, i).trim();
             if (key === 'ct0' || key === 'gt' || key === 'lang') {
                 cookies[key] = n.slice(i + 1).trim();
             }
-        });
+        }
         return cookies;
     }
 
     static formatDate(i, o, tz) {
         const d = new Date(i);
+        if (Number.isNaN(d.getTime())) return '';
         if (tz) d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-        const m = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-        const year = d.getUTCFullYear().toString();
+        const year = String(d.getUTCFullYear());
         const v = {
             YYYY: year, YY: year.slice(-2),
-            MM: d.getUTCMonth() + 1, MMM: m[d.getUTCMonth()], DD: d.getUTCDate(),
+            MM: d.getUTCMonth() + 1, MMM: Config.MONTHS[d.getUTCMonth()], DD: d.getUTCDate(),
             hh: d.getUTCHours(), mm: d.getUTCMinutes(), ss: d.getUTCSeconds(),
             h2: d.getUTCHours() % 12, ap: d.getUTCHours() < 12 ? 'AM' : 'PM'
         };
-        return o.replace(/(YY(YY)?|MMM?|DD|hh|mm|ss|h2|ap)/g, n => ('0' + v[n]).slice(-n.length));
-    }
-
-    static getInvalidChars() {
-        return {
-            "\n": "　", "\t": "　", "\\": "⧹", "/": "⧸", "|": "｜", ":": "꞉", "*": "＊", "?": "？", '"': '″', "<": "＜", ">": "＞", '\u200b': '', '\u200c': '', '\u200d': '', '\u2060': '', '\ufeff': '', '🔞': ''
-        };
+        return o.replace(Config.DATE_TOKEN_RE, n => ('0' + v[n]).slice(-n.length));
     }
 
     static resolveLangCode(raw) {
         if (!raw) return 'en';
         const lang = String(raw).toLowerCase().replace('_', '-');
-        if (lang === 'zh' || lang.startsWith('zh-')) return 'zh';
-        if (lang === 'en' || lang.startsWith('en-')) return 'en';
-        return 'en';
+        return (lang === 'zh' || lang.startsWith('zh-')) ? 'zh' : 'en';
     }
 
-    static sanitizeFilenamePart(text, invalid) {
-        invalid = invalid || Utils.getInvalidChars();
-        return String(text || '').replace(/[\n\t\\/|<>*?:"]|[\u200b-\u200d\u2060\ufeff]|🔞/g, v => invalid[v] !== undefined ? invalid[v] : '');
-    }
-
-    static extractDateTimeFormat(pattern, invalid) {
-        invalid = invalid || Utils.getInvalidChars();
-        const m = pattern.match(/{date-time(?:-local)?:([^{}]+)}/);
-        return m
-            ? m[1].replace(/[\\/|<>*?:"]/g, v => invalid[v] || '')
-            : 'YYYYMMDD-hhmmss';
-    }
-
-    static extractFullTextLength(pattern) {
-        const m = pattern.match(/{full-text:(\d+)}/);
-        return m ? parseInt(m[1], 10) : 999;
+    static sanitizeFilenamePart(text) {
+        return String(text || '').replace(Config.INVALID_CHARS_RE, v => {
+            const rep = Config.INVALID_CHARS[v];
+            return rep !== undefined ? rep : '';
+        });
     }
 
     static resolvePatternMeta(pattern) {
         const out = String(pattern || '').split('\n').join('');
-        const invalid = Utils.getInvalidChars();
-        return {
-            out,
-            invalid,
-            datetime: Utils.extractDateTimeFormat(out, invalid),
-            textLength: Utils.extractFullTextLength(out)
-        };
+        const dtMatch = out.match(/{date-time(?:-local)?:([^{}]+)}/);
+        const datetime = dtMatch
+            ? dtMatch[1].replace(Config.INVALID_DATE_CHARS_RE, v => Config.INVALID_CHARS[v] || '')
+            : 'YYYYMMDD-hhmmss';
+        const textMatch = out.match(/{full-text:(\d+)}/);
+        const textLength = textMatch ? parseInt(textMatch[1], 10) : 999;
+
+        const usedTags = new Set();
+        out.replace(Config.TAG_RE, (_, name) => {
+            usedTags.add(name);
+            return '';
+        });
+
+        return { out, datetime, textLength, usedTags };
     }
 
-    /**
-     * Apply filename pattern. Pass literalExt (e.g. 'jpg') for preview; omit for download (uses .{file-ext} tag).
-     * indexSuffix is the exact string to insert before the extension (e.g. '-1' or '-2'), or ''.
-     */
     static buildFilename(pattern, info, { indexSuffix = '', literalExt = null } = {}) {
         const extPart = literalExt != null ? ('.' + literalExt) : '.{file-ext}';
         return (pattern.replace(/\.?{file-ext}/, '') + indexSuffix + extPart)
-            .replace(/{([^{}:]+)(:[^{}]+)?}/g, (_, name) => info[name] != null ? info[name] : '');
+            .replace(Config.TAG_RE, (_, name) => info[name] != null ? info[name] : '');
+    }
+
+    static compactThumb(url) {
+        if (!url) return '';
+        const s = String(url);
+        if (s.startsWith(Config.THUMB_PREFIX)) {
+            return s.slice(Config.THUMB_PREFIX.length);
+        }
+        return s;
+    }
+
+    static expandThumb(raw) {
+        if (!raw) return '';
+        if (/^https?:\/\//i.test(raw)) return raw;
+        return Config.THUMB_PREFIX + raw;
+    }
+
+    static splitFileAndExt(mediaUrl, fallbackExt) {
+        const seg = String(mediaUrl || '').split('/').pop().split(/[:?]/)[0];
+        const dot = seg.lastIndexOf('.');
+        if (dot > 0 && dot < seg.length - 1) {
+            return { file: seg, fileName: seg.slice(0, dot), fileExt: seg.slice(dot + 1) };
+        }
+        return { file: seg, fileName: seg || 'media', fileExt: fallbackExt };
     }
 
     static $el(parent, tag, className, text, html) {
@@ -523,19 +562,28 @@ class Utils {
         } else {
             const style = document.createElement('style');
             style.textContent = css;
-            document.documentElement.appendChild(style);
+            (document.head || document.documentElement).appendChild(style);
         }
     }
 
     static showToast(msg, ms = 2800) {
+        if (!document.body) return;
         let toast = document.querySelector('.tmd-toast');
-        if (!toast) {
-            toast = Utils.$el(document.body, 'div', 'tmd-toast');
-        }
+        if (!toast) toast = Utils.$el(document.body, 'div', 'tmd-toast');
         toast.textContent = msg;
         toast.classList.add('show');
         clearTimeout(toast._tmdTimer);
         toast._tmdTimer = setTimeout(() => toast.classList.remove('show'), ms);
+    }
+
+    static debounce(fn, delay = 300) {
+        let timer = 0;
+        const debounced = (...args) => {
+            clearTimeout(timer);
+            timer = setTimeout(() => fn(...args), delay);
+        };
+        debounced.cancel = () => clearTimeout(timer);
+        return debounced;
     }
 }
 
@@ -549,7 +597,10 @@ class StorageManager {
         tmd_lang: 'lang',
         tmd_fab_pos: 'fabPos',
         history_limit: 'historyLimit',
-        download_timeout: 'downloadTimeoutMs'
+        download_timeout: 'downloadTimeoutMs',
+        [Config.QUERY_ID_STORAGE_KEY]: 'queryId',
+        [Config.BEARER_STORAGE_KEY]: 'bearer',
+        [Config.FEATURES_STORAGE_KEY]: 'features'
     };
 
     static HISTORY_LIMIT_OPTIONS = [100, 500, 1000, 0];
@@ -569,10 +620,16 @@ class StorageManager {
         this.fabPos = null;
         this.queryId = Config.DEFAULT_QUERY_ID;
         this.bearer = Config.AUTH_TOKEN;
+        this.features = null;
+        this._saveHistoryTimer = 0;
+        this._historyDirty = false;
     }
 
     _syncHistoryIds() {
-        this.historyIds = new Set(this.history.map(item => item.id).filter(Boolean));
+        this.historyIds = new Set();
+        for (const item of this.history) {
+            if (item && item.id) this.historyIds.add(item.id);
+        }
     }
 
     static pickOption(value, options, fallback) {
@@ -593,7 +650,8 @@ class StorageManager {
             downloadTimeoutMs,
             fabPos,
             queryId,
-            bearer
+            bearer,
+            features
         ] = await Promise.all([
             StorageCompat.getVal('download_history', []),
             StorageCompat.getVal('save_history', true),
@@ -606,124 +664,349 @@ class StorageManager {
             StorageCompat.getVal('download_timeout', Config.DOWNLOAD_TIMEOUT_MS),
             StorageCompat.getVal('tmd_fab_pos', null),
             StorageCompat.getVal(Config.QUERY_ID_STORAGE_KEY, Config.DEFAULT_QUERY_ID),
-            StorageCompat.getVal(Config.BEARER_STORAGE_KEY, Config.AUTH_TOKEN)
+            StorageCompat.getVal(Config.BEARER_STORAGE_KEY, Config.AUTH_TOKEN),
+            StorageCompat.getVal(Config.FEATURES_STORAGE_KEY, null)
         ]);
 
-        this.history = (Array.isArray(rawHistory) ? rawHistory : []).map(item => typeof item === 'string' ? { id: item, time: null } : item);
+        this.history = (Array.isArray(rawHistory) ? rawHistory : []).map(item =>
+            typeof item === 'string' ? { id: item, time: null } : item
+        );
         this._syncHistoryIds();
         this.saveHistoryFlag = saveHistoryFlag;
         this.autoBookmarkFlag = autoBookmarkFlag;
-        this.filenamePattern = filenamePattern;
-        this.shortcutKey = shortcutKey;
+        this.filenamePattern = filenamePattern || Config.defaultFilename;
+        this.shortcutKey = shortcutKey || 'D';
         this.theme = (theme === 'light' || theme === 'dark' || theme === 'auto') ? theme : 'auto';
         this.lang = (storedLang === 'auto' || storedLang === 'en' || storedLang === 'zh') ? storedLang : 'auto';
         this.historyLimit = StorageManager.pickOption(historyLimit, StorageManager.HISTORY_LIMIT_OPTIONS, Config.HISTORY_LIMIT);
         this.downloadTimeoutMs = StorageManager.pickOption(downloadTimeoutMs, StorageManager.TIMEOUT_OPTIONS, Config.DOWNLOAD_TIMEOUT_MS);
         this.fabPos = (fabPos && typeof fabPos.x === 'number' && typeof fabPos.y === 'number') ? fabPos : null;
-        this.queryId = queryId;
-        this.bearer = bearer;
+        this.queryId = queryId || Config.DEFAULT_QUERY_ID;
+        this.bearer = bearer || Config.AUTH_TOKEN;
+        this.features = (typeof features === 'string' && features.startsWith('{')) ? features : null;
+
+        // 页面隐藏或卸载时确保防抖中的历史记录及时落盘
+        const flush = () => this.flushHistory();
+        window.addEventListener('pagehide', flush);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') flush();
+        });
     }
 
     async setSetting(key, value) {
         let next = value;
         if (key === 'history_limit') next = StorageManager.pickOption(value, StorageManager.HISTORY_LIMIT_OPTIONS, Config.HISTORY_LIMIT);
         else if (key === 'download_timeout') next = StorageManager.pickOption(value, StorageManager.TIMEOUT_OPTIONS, Config.DOWNLOAD_TIMEOUT_MS);
-        await StorageCompat.setVal(key, next);
+
         const field = StorageManager.SETTING_FIELDS[key];
+        // 脏检查：值未变化时直接跳过异步磁盘 I/O
+        if (field && this[field] === next) return;
         if (field) this[field] = next;
-        else if (key === Config.QUERY_ID_STORAGE_KEY) this.queryId = next;
-        else if (key === Config.BEARER_STORAGE_KEY) this.bearer = next;
+        await StorageCompat.setVal(key, next);
     }
 
-    async addHistory(infoObj) {
-        if (!infoObj.id || this.isDownloaded(infoObj.id)) return;
-        this.history.push({ ...infoObj, time: Date.now() });
-        this.historyIds.add(infoObj.id);
+    _scheduleHistorySave() {
+        this._historyDirty = true;
+        clearTimeout(this._saveHistoryTimer);
+        this._saveHistoryTimer = setTimeout(() => this.flushHistory(), 400);
+    }
+
+    async flushHistory() {
+        if (!this._historyDirty) return;
+        this._historyDirty = false;
+        clearTimeout(this._saveHistoryTimer);
+        await StorageCompat.setVal('download_history', this.history);
+    }
+
+    static historyKey(statusId, index = null) {
+        return index ? `${statusId}:${index}` : String(statusId);
+    }
+
+    static baseStatusId(historyId) {
+        return String(historyId || '').split(':')[0];
+    }
+
+    isDownloaded(statusId, index = null) {
+        if (!statusId) return false;
+        // 若整推已下载，单张也视作已下载；单张已下载则不锁死整推
+        if (this.historyIds.has(String(statusId))) return true;
+        if (index != null) return this.historyIds.has(StorageManager.historyKey(statusId, index));
+        return false;
+    }
+
+    addHistory(infoObj) {
+        if (!infoObj.id || this.historyIds.has(infoObj.id)) return;
+        const entry = {
+            id: infoObj.id,
+            user: infoObj.user || '',
+            type: infoObj.type || 'photo',
+            postTime: infoObj.postTime || null,
+            time: Date.now(),
+            thumb: Utils.compactThumb(infoObj.thumb || '')
+        };
+        this.history.push(entry);
+        this.historyIds.add(entry.id);
         const limit = this.historyLimit;
         if (limit > 0 && this.history.length > limit) {
             this.history = this.history.slice(-limit);
             this._syncHistoryIds();
         }
-        await StorageCompat.setVal('download_history', this.history);
-    }
-
-    isDownloaded(statusId) {
-        return this.historyIds.has(statusId);
+        this._scheduleHistorySave();
     }
 
     async clearHistory() {
         this.history = [];
         this.historyIds = new Set();
+        this._historyDirty = false;
+        clearTimeout(this._saveHistoryTimer);
         await StorageCompat.setVal('download_history', []);
     }
 
     async removeHistory(id) {
         this.history = this.history.filter(item => item.id !== id);
         this.historyIds.delete(id);
+        this._historyDirty = false;
+        clearTimeout(this._saveHistoryTimer);
         await StorageCompat.setVal('download_history', this.history);
+    }
+}
+
+class TweetUnwrapper {
+    static unwrap(result) {
+        if (!result) return null;
+        let node = result;
+        if (node.__typename === 'TweetWithVisibilityResults' && node.tweet) {
+            node = node.tweet;
+        }
+        if (node.tweet) node = node.tweet;
+
+        const rt = node.legacy?.retweeted_status_result?.result
+            || node.retweeted_status_result?.result;
+        if (rt) {
+            const unwrappedRt = TweetUnwrapper.unwrap(rt);
+            if (unwrappedRt) return unwrappedRt;
+        }
+        return node;
+    }
+
+    static getFullText(tweet) {
+        const note = tweet?.note_tweet?.note_tweet_results?.result?.text
+            || tweet?.note_tweet?.note_tweet_results?.result?.richtext?.text;
+        if (note) return note;
+        return tweet?.legacy?.full_text || tweet?.full_text || '';
+    }
+
+    static getMedias(tweet) {
+        const legacy = tweet?.legacy || {};
+        const medias = legacy.extended_entities?.media || legacy.entities?.media || [];
+        if (medias.length) return medias;
+
+        const quoted = tweet?.quoted_status_result?.result;
+        if (quoted) {
+            const q = TweetUnwrapper.unwrap(quoted);
+            const ql = q?.legacy || {};
+            return ql.extended_entities?.media || ql.entities?.media || [];
+        }
+        return [];
+    }
+
+    static pickMediaUrl(media) {
+        if (!media) return null;
+        if (media.type === 'photo') {
+            const base = media.media_url_https || media.media_url;
+            if (!base) return null;
+            const hasQuery = base.includes('?');
+            const primary = hasQuery
+                ? base.replace(/([?&])name=[^&]+/, '$1name=orig')
+                : (base.includes(':') ? base : (base + ':orig'));
+            const large = hasQuery
+                ? base.replace(/([?&])name=[^&]+/, '$1name=large')
+                : (base.includes(':') ? base.replace(Config.MEDIA_SIZE_RE, ':large') : (base + ':large'));
+            const bare = hasQuery ? base.replace(/([?&])name=[^&]+/, '$1name=medium') : base.replace(Config.MEDIA_SIZE_RE, '');
+            const fallbacks = [large, bare].filter((u, i, arr) => u && arr.indexOf(u) === i && u !== primary);
+            return { primary, fallbacks };
+        }
+
+        const variants = media.video_info?.variants || [];
+        const mp4 = variants.filter(n => n.content_type === 'video/mp4' && n.url);
+        if (mp4.length) {
+            const best = mp4.reduce((a, b) => (a.bitrate || 0) >= (b.bitrate || 0) ? a : b);
+            return { primary: best.url, fallbacks: [], isVideo: true };
+        }
+        const any = variants.find(n => n.url);
+        if (any) return { primary: any.url, fallbacks: [], isVideo: true, maybeHls: /m3u8/i.test(any.url) };
+        return null;
+    }
+}
+
+// 轻量 LRU 推文被动缓存：从页面自身 GraphQL 响应中零成本收集数据，避免重复请求
+class TweetCache {
+    static map = new Map();
+
+    static set(id, tweetObj) {
+        if (!id || !tweetObj || !tweetObj.legacy) return;
+        const key = String(id);
+        if (TweetCache.map.has(key)) TweetCache.map.delete(key);
+        TweetCache.map.set(key, tweetObj);
+        if (TweetCache.map.size > Config.CACHE_MAX_SIZE) {
+            const oldest = TweetCache.map.keys().next().value;
+            TweetCache.map.delete(oldest);
+        }
+    }
+
+    static get(id) {
+        const key = String(id);
+        const val = TweetCache.map.get(key);
+        if (!val) return null;
+        // LRU 刷新
+        TweetCache.map.delete(key);
+        TweetCache.map.set(key, val);
+        return val;
+    }
+
+    static harvest(root) {
+        if (!root || typeof root !== 'object') return;
+        const stack = [root];
+        let visited = 0;
+        while (stack.length > 0 && visited < 4000) {
+            const node = stack.pop();
+            visited++;
+            if (!node || typeof node !== 'object') continue;
+
+            if (Array.isArray(node)) {
+                for (let i = 0; i < node.length; i++) {
+                    const child = node[i];
+                    if (child && typeof child === 'object') stack.push(child);
+                }
+                continue;
+            }
+
+            // 识别 Tweet 节点（兼容 TweetWithVisibilityResults 等包装）
+            if (node.rest_id && node.legacy && typeof node.legacy === 'object' && node.legacy.created_at) {
+                TweetCache.set(node.rest_id, node);
+            } else if (node.__typename === 'TweetWithVisibilityResults' && node.tweet?.rest_id && node.tweet?.legacy) {
+                TweetCache.set(node.tweet.rest_id, node.tweet);
+            }
+
+            const keys = Object.keys(node);
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i];
+                if (k === 'legacy' || k === 'note_tweet' || k === 'video_info' || k === 'sizes') continue;
+                const child = node[k];
+                if (child && typeof child === 'object') stack.push(child);
+            }
+        }
     }
 }
 
 class QueryIdResolver {
     static interceptedId = null;
     static interceptedBearer = null;
+    static interceptedFeatures = null;
     static hookInstalled = false;
 
     static matchTweetResultQueryId(url) {
-        const m = String(url || '').match(/\/i\/api\/graphql\/([^/]+)\/TweetResultByRestId/);
+        const m = String(url || '').match(Config.GRAPHQL_QID_RE);
         return m ? m[1] : null;
+    }
+
+    static captureFeaturesFromUrl(url) {
+        try {
+            const idx = String(url || '').indexOf('features=');
+            if (idx < 0) return;
+            const parsed = new URL(url, location.origin);
+            const raw = parsed.searchParams.get('features');
+            if (raw && raw.startsWith('{') && raw.length > 20) {
+                QueryIdResolver.interceptedFeatures = raw;
+            }
+        } catch (e) {
+            /* ignore */
+        }
+    }
+
+    static captureRequest(url, headers) {
+        try {
+            const id = QueryIdResolver.matchTweetResultQueryId(url);
+            if (id) {
+                QueryIdResolver.interceptedId = id;
+                QueryIdResolver.captureFeaturesFromUrl(url);
+            } else if (Config.GRAPHQL_ANY_RE.test(String(url || ''))) {
+                QueryIdResolver.captureFeaturesFromUrl(url);
+            }
+            if (headers) {
+                const auth = typeof headers.get === 'function'
+                    ? headers.get('authorization')
+                    : (headers.authorization || headers.Authorization);
+                if (auth && /^Bearer\s+/i.test(auth)) {
+                    QueryIdResolver.interceptedBearer = auth;
+                }
+            }
+        } catch (e) {
+            /* ignore */
+        }
     }
 
     static installNetworkHook() {
         if (QueryIdResolver.hookInstalled) return;
         QueryIdResolver.hookInstalled = true;
 
-        const capture = (url, headers) => {
-            try {
-                const id = QueryIdResolver.matchTweetResultQueryId(url);
-                if (id) QueryIdResolver.interceptedId = id;
-                if (headers) {
-                    const auth = headers.get ? headers.get('authorization') : (headers.authorization || headers.Authorization);
-                    if (auth && /Bearer\s+/i.test(auth)) QueryIdResolver.interceptedBearer = auth;
-                }
-            } catch (e) {
-                /* ignore */
-            }
-        };
-
+        // 拦截 fetch：修复原版漏调 capture 的 Bug，同时被动缓存响应 JSON
         try {
-            const origFetch = window.fetch;
+            const origFetch = PAGE_WIN.fetch;
             if (typeof origFetch === 'function') {
-                window.fetch = function (input, init) {
+                PAGE_WIN.fetch = function (input, init) {
                     const url = typeof input === 'string' ? input : (input && input.url);
                     const headers = (init && init.headers) || (input && input.headers);
-                    capture(url, headers);
-                    return origFetch.apply(this, arguments);
+                    QueryIdResolver.captureRequest(url, headers);
+                    const promise = origFetch.apply(this, arguments);
+                    if (url && Config.GRAPHQL_ANY_RE.test(String(url))) {
+                        promise.then(res => {
+                            if (!res || !res.ok || typeof res.clone !== 'function') return;
+                            res.clone().json().then(data => TweetCache.harvest(data)).catch(() => {});
+                        }).catch(() => {});
+                    }
+                    return promise;
                 };
             }
         } catch (e) {
             /* ignore */
         }
 
+        // 拦截 XMLHttpRequest
         try {
-            const OrigXHR = window.XMLHttpRequest;
-            if (OrigXHR) {
-                const open = OrigXHR.prototype.open;
-                const setRequestHeader = OrigXHR.prototype.setRequestHeader;
+            const OrigXHR = PAGE_WIN.XMLHttpRequest;
+            if (OrigXHR && OrigXHR.prototype) {
+                const origOpen = OrigXHR.prototype.open;
+                const origSetHeader = OrigXHR.prototype.setRequestHeader;
+                const origSend = OrigXHR.prototype.send;
+
                 OrigXHR.prototype.open = function (method, url) {
                     this._tmdUrl = url;
-                    return open.apply(this, arguments);
+                    return origOpen.apply(this, arguments);
                 };
                 OrigXHR.prototype.setRequestHeader = function (name, value) {
-                    if (String(name).toLowerCase() === 'authorization' && /Bearer\s+/i.test(value)) {
+                    if (String(name).toLowerCase() === 'authorization' && /^Bearer\s+/i.test(value)) {
                         QueryIdResolver.interceptedBearer = value;
                     }
-                    return setRequestHeader.apply(this, arguments);
+                    return origSetHeader.apply(this, arguments);
                 };
-                const send = OrigXHR.prototype.send;
                 OrigXHR.prototype.send = function () {
-                    if (this._tmdUrl) capture(this._tmdUrl, null);
-                    return send.apply(this, arguments);
+                    const url = this._tmdUrl;
+                    if (url) {
+                        QueryIdResolver.captureRequest(url, null);
+                        if (Config.GRAPHQL_ANY_RE.test(String(url))) {
+                            this.addEventListener('load', () => {
+                                try {
+                                    if (this.status >= 200 && this.status < 300 && this.responseText) {
+                                        TweetCache.harvest(JSON.parse(this.responseText));
+                                    }
+                                } catch (e) {
+                                    /* ignore */
+                                }
+                            }, { once: true });
+                        }
+                    }
+                    return origSend.apply(this, arguments);
                 };
             }
         } catch (e) {
@@ -737,7 +1020,10 @@ class QueryIdResolver {
             for (let i = entries.length - 1; i >= 0; i--) {
                 const name = entries[i].name || '';
                 const id = QueryIdResolver.matchTweetResultQueryId(name);
-                if (id) return id;
+                if (id) {
+                    QueryIdResolver.captureFeaturesFromUrl(name);
+                    return id;
+                }
             }
         } catch (e) {
             /* ignore */
@@ -757,10 +1043,8 @@ class QueryIdResolver {
                     if (!res.ok) continue;
                     const text = await res.text();
                     const re = /queryId:"([A-Za-z0-9_-]+)",operationName:"TweetResultByRestId"|operationName:"TweetResultByRestId"[^}]*queryId:"([A-Za-z0-9_-]+)"/g;
-                    let match;
-                    while ((match = re.exec(text))) {
-                        return match[1] || match[2];
-                    }
+                    const match = re.exec(text);
+                    if (match) return match[1] || match[2];
                     const alt = text.match(/TweetResultByRestId.{0,80}?([A-Za-z0-9_-]{20,22})/);
                     if (alt) return alt[1];
                 } catch (e) {
@@ -792,144 +1076,62 @@ class QueryIdResolver {
             return fromBundle;
         }
 
-        if (QueryIdResolver.interceptedId) return QueryIdResolver.interceptedId;
-        return (storage && storage.queryId) || Config.DEFAULT_QUERY_ID;
+        return QueryIdResolver.interceptedId || (storage && storage.queryId) || Config.DEFAULT_QUERY_ID;
     }
 
     static resolveBearer(storage) {
-        if (QueryIdResolver.interceptedBearer) return QueryIdResolver.interceptedBearer;
-        return (storage && storage.bearer) || Config.AUTH_TOKEN;
-    }
-}
-
-class TweetUnwrapper {
-    static unwrap(result) {
-        if (!result) return null;
-        let node = result;
-        if (node.__typename === 'TweetWithVisibilityResults' && node.tweet) {
-            node = node.tweet;
-        }
-        if (node.tweet) node = node.tweet;
-
-        const rt = node.legacy?.retweeted_status_result?.result
-            || node.retweeted_status_result?.result;
-        if (rt) {
-            const unwrappedRt = TweetUnwrapper.unwrap(rt);
-            if (unwrappedRt) return unwrappedRt;
-        }
-
-        return node;
+        return QueryIdResolver.interceptedBearer || (storage && storage.bearer) || Config.AUTH_TOKEN;
     }
 
-    static getFullText(tweet) {
-        const note = tweet?.note_tweet?.note_tweet_results?.result?.text
-            || tweet?.note_tweet?.note_tweet_results?.result?.richtext?.text;
-        if (note) return note;
-        return tweet?.legacy?.full_text || tweet?.full_text || '';
-    }
-
-    static getMedias(tweet) {
-        const legacy = tweet?.legacy || {};
-        let medias = legacy.extended_entities?.media || legacy.entities?.media || [];
-        if (medias.length) return medias;
-
-        const quoted = tweet?.quoted_status_result?.result;
-        if (quoted) {
-            const q = TweetUnwrapper.unwrap(quoted);
-            const ql = q?.legacy || {};
-            return ql.extended_entities?.media || ql.entities?.media || [];
-        }
-        return [];
-    }
-
-    static pickMediaUrl(media) {
-        if (!media) return null;
-        if (media.type === 'photo') {
-            const base = media.media_url_https || media.media_url;
-            if (!base) return null;
-            return {
-                primary: base.includes(':') ? base : (base + ':orig'),
-                fallbacks: [
-                    base.includes(':') ? base.replace(/:(orig|large|medium|small)$/, ':large') : (base + ':large'),
-                    base.replace(/:(orig|large|medium|small)$/, '')
-                ].filter((u, i, arr) => u && arr.indexOf(u) === i && u !== (base.includes(':') ? base : (base + ':orig')))
-            };
-        }
-
-        const variants = media.video_info?.variants || [];
-        const mp4 = variants.filter(n => n.content_type === 'video/mp4');
-        if (mp4.length) {
-            const best = mp4.reduce((a, b) => (a.bitrate || 0) >= (b.bitrate || 0) ? a : b);
-            return { primary: best.url, fallbacks: [], isVideo: true };
-        }
-        const any = variants.find(n => n.url);
-        if (any) return { primary: any.url, fallbacks: [], isVideo: true, maybeHls: /m3u8/i.test(any.url) };
-        return null;
+    static resolveFeatures(storage) {
+        return QueryIdResolver.interceptedFeatures
+            || (storage && storage.features)
+            || TwitterAPI.DEFAULT_FEATURES_QS;
     }
 }
 
 class TwitterAPI {
-    static FEATURES = {
-        "articles_preview_enabled": true,
-        "c9s_tweet_anatomy_moderator_badge_enabled": true,
-        "communities_web_enable_tweet_community_results_fetch": false,
-        "creator_subscriptions_quote_tweet_preview_enabled": false,
-        "creator_subscriptions_tweet_preview_api_enabled": false,
-        "freedom_of_speech_not_reach_fetch_enabled": true,
-        "graphql_is_translatable_rweb_tweet_is_translatable_enabled": true,
-        "longform_notetweets_consumption_enabled": true,
-        "longform_notetweets_inline_media_enabled": true,
-        "longform_notetweets_rich_text_read_enabled": true,
-        "premium_content_api_read_enabled": false,
-        "profile_label_improvements_pcf_label_in_post_enabled": true,
-        "responsive_web_edit_tweet_api_enabled": false,
-        "responsive_web_enhance_cards_enabled": false,
-        "responsive_web_graphql_exclude_directive_enabled": false,
-        "responsive_web_graphql_skip_user_profile_image_extensions_enabled": false,
-        "responsive_web_graphql_timeline_navigation_enabled": false,
-        "responsive_web_grok_analysis_button_from_backend": false,
-        "responsive_web_grok_analyze_button_fetch_trends_enabled": false,
-        "responsive_web_grok_analyze_post_followups_enabled": false,
-        "responsive_web_grok_image_annotation_enabled": false,
-        "responsive_web_grok_share_attachment_enabled": false,
-        "responsive_web_grok_show_grok_translated_post": false,
-        "responsive_web_jetfuel_frame": false,
-        "responsive_web_media_download_video_enabled": false,
-        "responsive_web_twitter_article_tweet_consumption_enabled": true,
-        "rweb_tipjar_consumption_enabled": true,
-        "rweb_video_screen_enabled": false,
-        "standardized_nudges_misinfo": true,
-        "tweet_awards_web_tipping_enabled": false,
-        "tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled": true,
-        "tweetypie_unmention_optimization_enabled": false,
-        "verified_phone_label_enabled": false,
-        "view_counts_everywhere_api_enabled": true
-    };
-
-    static FEATURES_QS = JSON.stringify(this.FEATURES);
+    static DEFAULT_FEATURES_QS = JSON.stringify(Config.DEFAULT_FEATURES);
 
     static async fetchTweetJson(status_id, storage, forceRefresh = false) {
+        // 优先命中被动缓存：0 毫秒、0 额外请求
+        if (!forceRefresh) {
+            const cached = TweetCache.get(status_id);
+            if (cached) {
+                const unwrapped = TweetUnwrapper.unwrap(cached);
+                if (unwrapped && unwrapped.legacy) return unwrapped;
+            }
+        }
+
         const cookies = Utils.getCookie();
         const queryId = await QueryIdResolver.resolve(storage, forceRefresh);
         const bearer = QueryIdResolver.resolveBearer(storage);
+        const featuresQs = QueryIdResolver.resolveFeatures(storage);
 
-        if (storage && bearer && bearer !== storage.bearer) {
-            await storage.setSetting(Config.BEARER_STORAGE_KEY, bearer);
+        if (storage) {
+            if (bearer) await storage.setSetting(Config.BEARER_STORAGE_KEY, bearer);
+            if (QueryIdResolver.interceptedFeatures) {
+                await storage.setSetting(Config.FEATURES_STORAGE_KEY, QueryIdResolver.interceptedFeatures);
+            }
         }
 
-        const url = encodeURI(`https://${location.hostname}/i/api/graphql/${queryId}/TweetResultByRestId?variables=${JSON.stringify({
-            tweetId: status_id,
-            with_rux_injections: false,
-            includePromotedContent: true,
-            withCommunity: true,
-            withQuickPromoteEligibilityTweetFields: true,
-            withBirdwatchNotes: true,
-            withVoice: true,
-            withV2Timeline: true
-        })}&features=${TwitterAPI.FEATURES_QS}`);
+        const params = new URLSearchParams({
+            variables: JSON.stringify({
+                tweetId: status_id,
+                with_rux_injections: false,
+                includePromotedContent: true,
+                withCommunity: true,
+                withQuickPromoteEligibilityTweetFields: true,
+                withBirdwatchNotes: true,
+                withVoice: true,
+                withV2Timeline: true
+            }),
+            features: featuresQs
+        });
+        const url = `https://${location.hostname}/i/api/graphql/${queryId}/TweetResultByRestId?${params.toString()}`;
 
         const headers = {
-            'authorization': bearer,
+            authorization: bearer,
             'x-twitter-active-user': 'yes',
             'x-twitter-client-language': cookies.lang || 'en'
         };
@@ -956,8 +1158,9 @@ class TwitterAPI {
             throw err;
         }
 
-        const tweet_detail = await res.json();
-        const raw = tweet_detail.data?.tweetResult?.result;
+        const tweetDetail = await res.json();
+        const raw = tweetDetail.data?.tweetResult?.result;
+        if (raw) TweetCache.harvest(raw);
         const tweet = TweetUnwrapper.unwrap(raw);
         if (!tweet || !tweet.legacy) {
             if (!forceRefresh) {
@@ -969,11 +1172,34 @@ class TwitterAPI {
             throw err;
         }
 
+        // storage.setSetting 内置脏检查，仅在值变化时才落盘
         if (storage && queryId) {
             await storage.setSetting(Config.QUERY_ID_STORAGE_KEY, queryId);
         }
-
         return tweet;
+    }
+
+    // 纯图片 DOM 直取兜底：当 GraphQL 全部失败时，直接从页面 <img> 提取原图 URL
+    static fallbackExtractPhotosFromDOM(container, statusId, index = null) {
+        if (!container) return [];
+        const imgs = Array.from(container.querySelectorAll('img[src*="pbs.twimg.com/media/"]'));
+        const seen = new Set();
+        const medias = [];
+        for (const img of imgs) {
+            const src = img.getAttribute('src') || '';
+            if (!src) continue;
+            const orig = src.includes('?')
+                ? src.replace(/([?&])name=[^&]+/, '$1name=orig')
+                : (src.includes(':') ? src.replace(Config.MEDIA_SIZE_RE, ':orig') : `${src}:orig`);
+            if (seen.has(orig)) continue;
+            seen.add(orig);
+            medias.push({ type: 'photo', media_url_https: orig });
+        }
+        if (index) {
+            const idx = parseInt(index, 10) - 1;
+            return medias[idx] ? [medias[idx]] : [];
+        }
+        return medias;
     }
 }
 
@@ -990,8 +1216,7 @@ class Downloader {
         if (this.env.hasGMDownload) {
             const gmResult = await this.viaGM(task);
             if (gmResult.ok) return gmResult;
-            // Mobile: GM already handed off (or failed to start) — never fall back
-            // to viaBlob/openUrl or Via will fire a second download request.
+            // 移动端走 GM 后不再回退 blob/openUrl，防止 Via 等浏览器触发双下载
             if (this.env.isMobile) return gmResult;
         }
         if (this.env.isMobile && isVideo) {
@@ -1030,19 +1255,16 @@ class Downloader {
                     }
                 });
                 if (handle && typeof handle.abort === 'function') abortFn = () => handle.abort();
-                if (isMobile) {
-                    requestAnimationFrame(() => finish(true));
-                    return;
-                }
                 if (handle && typeof handle.then === 'function') {
                     handle.then(() => finish(true)).catch(e => finish(false, e));
                 }
+                if (isMobile) {
+                    // 移动端不再下一帧盲目假成功，给予短期窗口捕获即时权限/网络错误
+                    timer = setTimeout(() => finish(true), 800);
+                    return;
+                }
                 timer = setTimeout(() => {
-                    try {
-                        abortFn && abortFn();
-                    } catch (e) {
-                        /* ignore */
-                    }
+                    try { abortFn && abortFn(); } catch (e) { /* ignore */ }
                     finish(false, { error: 'timeout', code: 'TIMEOUT' });
                 }, this.timeout_ms);
             } catch (e) {
@@ -1070,11 +1292,7 @@ class Downloader {
                         ontimeout: () => reject(new Error('TIMEOUT'))
                     });
                     controller.signal.addEventListener('abort', () => {
-                        try {
-                            req && req.abort && req.abort();
-                        } catch (e) {
-                            /* ignore */
-                        }
+                        try { req && req.abort && req.abort(); } catch (e) { /* ignore */ }
                         reject(new Error('TIMEOUT'));
                     }, { once: true });
                 });
@@ -1103,7 +1321,7 @@ class Downloader {
     openUrl(task) {
         try {
             window.open(task.url, '_blank');
-            Utils.showToast((task.toastMsg) || 'Opened media URL');
+            Utils.showToast(task.toastMsg || 'Opened media URL');
             return { ok: true, opened: true };
         } catch (err) {
             return { ok: false, error: err };
@@ -1147,11 +1365,7 @@ class DownloadQueue {
                 try {
                     const result = await this.downloader.download(task);
                     if (result && result.ok) {
-                        try {
-                            task.onload && task.onload();
-                        } catch (e) {
-                            /* ignore */
-                        }
+                        try { task.onload && task.onload(); } catch (e) { /* ignore */ }
                         return;
                     }
                     lastError = result && result.error;
@@ -1160,11 +1374,7 @@ class DownloadQueue {
                 }
             }
         }
-        try {
-            task.onerror && task.onerror(lastError);
-        } catch (e) {
-            /* ignore */
-        }
+        try { task.onerror && task.onerror(lastError); } catch (e) { /* ignore */ }
     }
 }
 
@@ -1175,18 +1385,17 @@ class UIManager {
         this.historyBtn = null;
         this.bookmarkedIds = new Set();
         this._fabQuietUntil = 0;
+        this._prevOverflow = '';
     }
 
     injectCSS() {
         const modeClass = this.app.env.isMobile ? 'tmd-mobile' : 'tmd-desktop';
         document.documentElement.classList.add(modeClass);
         this.applyChromeTheme();
-        Utils.injectStyle([
-            Config.media_btn_css,
-            Config.modal_structure_css,
-            Config.history_log_css,
-            Config.settings_form_css
-        ].join(''));
+        Utils.injectStyle(Config.getCss());
+        if (!document.getElementById('tmd-svg-defs') && document.body) {
+            document.body.insertAdjacentHTML('beforeend', Config.svgSymbols);
+        }
     }
 
     resolvedTheme() {
@@ -1194,16 +1403,12 @@ class UIManager {
         if (pref === 'light' || pref === 'dark') return pref;
         try {
             if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
-        } catch (e) {
-            /* ignore */
-        }
+        } catch (e) { /* ignore */ }
         try {
             const bg = getComputedStyle(document.documentElement).backgroundColor;
             const m = bg && bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
             if (m && (+m[1] + +m[2] + +m[3]) / 3 < 80) return 'dark';
-        } catch (e) {
-            /* ignore */
-        }
+        } catch (e) { /* ignore */ }
         return 'light';
     }
 
@@ -1222,10 +1427,35 @@ class UIManager {
     setButtonStatus(btn, css, title) {
         if (css) {
             btn.classList.remove('download', 'completed', 'exist', 'loading', 'failed');
-            if (css === 'completed') void btn.offsetWidth;
-            btn.classList.add(css);
+            if (css === 'completed') {
+                // 使用双 rAF 重新触发动画，避免 void btn.offsetWidth 强制同步回流
+                requestAnimationFrame(() => btn.classList.add(css));
+            } else {
+                btn.classList.add(css);
+            }
         }
         if (title) btn.title = title;
+    }
+
+    // 同步页面上所有匹配同一推文（或单张索引）的下载按钮状态
+    syncButtonsByStatus(statusId, index = null, css = 'completed', title = null) {
+        const selector = index
+            ? `.tmd-down[data-tmd-btn-id="${statusId}"][data-tmd-idx="${index}"]`
+            : `.tmd-down[data-tmd-btn-id="${statusId}"]`;
+        document.querySelectorAll(selector).forEach(el => {
+            if (el.classList.contains('loading')) return;
+            this.setButtonStatus(el, css, title || this.successTitle());
+        });
+    }
+
+    refreshAllButtonsFromStorage() {
+        document.querySelectorAll('.tmd-down[data-tmd-btn-id]').forEach(el => {
+            if (el.classList.contains('loading')) return;
+            const statusId = el.dataset.tmdBtnId;
+            const idx = el.dataset.tmdIdx || null;
+            const { css, title } = this.downloadBtnState(statusId, idx);
+            this.setButtonStatus(el, css, title);
+        });
     }
 
     errorText(code) {
@@ -1252,12 +1482,11 @@ class UIManager {
 
     themeIcon(pref) {
         if (pref === 'auto') return Config.icon_svg.auto;
-        if (pref === 'dark') return Config.icon_svg.moon;
-        return Config.icon_svg.sun;
+        return pref === 'dark' ? Config.icon_svg.moon : Config.icon_svg.sun;
     }
 
-    downloadBtnState(statusId) {
-        const exist = this.app.storage.isDownloaded(statusId);
+    downloadBtnState(statusId, index = null) {
+        const exist = this.app.storage.isDownloaded(statusId, index);
         return {
             css: exist ? 'exist' : 'download',
             title: exist ? this.lang.completed : this.lang.download
@@ -1265,25 +1494,26 @@ class UIManager {
     }
 
     createMediaDownloadBtn(extraClass, statusCss, title) {
-        const btn_down = document.createElement('div');
-        btn_down.innerHTML = `<div><div><svg viewBox="0 0 24 24" style="width: 18px; height: 18px;">${Config.svg}</svg></div></div>`;
-        btn_down.classList.add('tmd-down', extraClass);
-        this.setButtonStatus(btn_down, statusCss, title);
-        return btn_down;
+        const btnDown = document.createElement('div');
+        btnDown.innerHTML = `<div><div><svg viewBox="0 0 24 24" style="width: 18px; height: 18px;">${Config.svgUse}</svg></div></div>`;
+        btnDown.classList.add('tmd-down', extraClass);
+        this.setButtonStatus(btnDown, statusCss, title);
+        return btnDown;
     }
 
     wireDownloadBtn(btn, { statusId, index = null, article = null, retweeterName = 'unknown', retweeterId = 'unknown' }) {
+        btn.dataset.tmdBtnId = statusId;
+        if (index != null) btn.dataset.tmdIdx = String(index);
         btn.onclick = e => {
             e.preventDefault();
             e.stopPropagation();
-            this.app.handleDownloadClick(btn, statusId, index, retweeterName, retweeterId);
-            if (article) this.tryClickBookmark(article, statusId);
+            this.app.handleDownloadClick(btn, statusId, index, retweeterName, retweeterId, article);
         };
     }
 
     attachImgOverlay(parent, statusId, index, article, retweeterName, retweeterId) {
         parent.style.position = 'relative';
-        const { css, title } = this.downloadBtnState(statusId);
+        const { css, title } = this.downloadBtnState(statusId, index);
         const btn = this.createMediaDownloadBtn('tmd-img', css, title);
         parent.appendChild(btn);
         this.wireDownloadBtn(btn, { statusId, index, article, retweeterName, retweeterId });
@@ -1293,18 +1523,22 @@ class UIManager {
         const msg = (this.lang.dialog && this.lang.dialog.clear_confirm) || 'Clear all?';
         if (!confirm(msg)) return false;
         await this.app.storage.clearHistory();
+        this.refreshAllButtonsFromStorage();
         return true;
     }
 
-    bindHistoryItemActions(goBtn, delBtn, item, updateView) {
+    bindHistoryItemActions(goBtn, delBtn, item, rowEl, onDeleted) {
+        const baseId = StorageManager.baseStatusId(item.id);
         if (goBtn) {
-            goBtn.onclick = () => window.open(`https://x.com/i/status/${item.id}`, '_blank');
+            goBtn.onclick = () => window.open(`https://x.com/i/status/${baseId}`, '_blank');
         }
         delBtn.onclick = async () => {
             const msg = (this.lang.dialog && this.lang.dialog.del_confirm) || 'Delete this record?';
             if (!confirm(msg)) return;
             await this.app.storage.removeHistory(item.id);
-            updateView();
+            if (rowEl && rowEl.parentNode) rowEl.remove();
+            this.refreshAllButtonsFromStorage();
+            onDeleted && onDeleted();
         };
     }
 
@@ -1315,6 +1549,10 @@ class UIManager {
     closeModal(wrapper) {
         this._fabQuietUntil = Date.now() + 400;
         this.setFabVisible(true);
+        if (wrapper && wrapper._tmdEscHandler) {
+            document.removeEventListener('keydown', wrapper._tmdEscHandler);
+        }
+        document.documentElement.style.overflow = this._prevOverflow;
         if (wrapper && wrapper.parentNode) wrapper.remove();
     }
 
@@ -1349,19 +1587,13 @@ class UIManager {
             btn.onclick = () => { if (!this.fabIsQuiet()) this.showModal(); };
             return;
         }
-        let startX = 0;
-        let startY = 0;
-        let origX = 0;
-        let origY = 0;
-        let dragged = false;
+        let startX = 0, startY = 0, origX = 0, origY = 0, dragged = false;
         const threshold = 8;
         btn.addEventListener('pointerdown', e => {
             if (e.button != null && e.button !== 0) return;
             const rect = btn.getBoundingClientRect();
-            startX = e.clientX;
-            startY = e.clientY;
-            origX = rect.left;
-            origY = rect.top;
+            startX = e.clientX; startY = e.clientY;
+            origX = rect.left; origY = rect.top;
             dragged = false;
             try { btn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
             const move = ev => {
@@ -1394,7 +1626,7 @@ class UIManager {
         });
     }
 
-    bindSheetClose(wrapper, dialog, close) {
+    bindSheetClose(dialog, close) {
         if (!this.app.env.isMobile) return;
         const targets = [dialog.querySelector('.tmd-sheet-handle'), dialog.querySelector('.tmd-modal-header')];
         targets.forEach(el => {
@@ -1428,20 +1660,20 @@ class UIManager {
         });
     }
 
-    fillLangSelect(select) {
+    createLangSelect(wrapper, getView, extraClass = '') {
+        const select = document.createElement('select');
+        select.className = `tmd-lang-select ${extraClass}`.trim();
         this.fillSelect(select, [
             { val: 'auto', txt: 'Auto' },
             { val: 'en', txt: 'English' },
             { val: 'zh', txt: '简体中文' }
         ], this.app.storage.lang);
-    }
-
-    fillThemeSelect(select) {
-        this.fillSelect(select, [
-            { val: 'auto', txt: this.lang.theme_auto || 'Auto' },
-            { val: 'light', txt: this.lang.theme_light || 'Light' },
-            { val: 'dark', txt: this.lang.theme_dark || 'Dark' }
-        ], this.app.storage.theme);
+        select.onchange = async () => {
+            await this.app.storage.setSetting('tmd_lang', select.value);
+            this.closeModal(wrapper);
+            this.showModal(getView());
+        };
+        return select;
     }
 
     renderHistoryUI() {
@@ -1453,10 +1685,6 @@ class UIManager {
         document.body.appendChild(this.historyBtn);
         this.applyFabPosition();
         this.bindFabDrag(this.historyBtn);
-    }
-
-    reversedHistory() {
-        return [...this.app.storage.history].reverse();
     }
 
     formatDt(ts) {
@@ -1471,6 +1699,9 @@ class UIManager {
 
         this.historyBtn?.blur();
         this.setFabVisible(false);
+        this._prevOverflow = document.documentElement.style.overflow;
+        document.documentElement.style.overflow = 'hidden';
+
         const shell = this.createModalShell(dialogLang, () => currentView);
         const { wrapper, titleEl, backBtn, settingsBtn, clearBtn, historyContainer, settingsContainer } = shell;
 
@@ -1512,6 +1743,15 @@ class UIManager {
             if (e.target === wrapper) close();
         }, true);
 
+        const escHandler = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                close();
+            }
+        };
+        wrapper._tmdEscHandler = escHandler;
+        document.addEventListener('keydown', escHandler);
+
         const dialog = Utils.$el(wrapper, 'div', 'tmd-modal-dialog');
         Utils.$el(dialog, 'div', 'tmd-sheet-handle');
 
@@ -1523,16 +1763,9 @@ class UIManager {
         const headerActions = Utils.$el(header, 'div', 'tmd-modal-actions');
 
         if (!isMobile) {
-            const langSelect = Utils.$el(headerActions, 'select', 'tmd-lang-select');
-            this.fillLangSelect(langSelect);
-            langSelect.onchange = async () => {
-                await this.app.storage.setSetting('tmd_lang', langSelect.value);
-                close();
-                this.showModal(getView());
-            };
+            headerActions.appendChild(this.createLangSelect(wrapper, getView));
 
-            const themeBtn = Utils.$el(headerActions, 'button', 'tmd-icon-btn', null,
-                this.themeIcon(this.app.storage.theme));
+            const themeBtn = Utils.$el(headerActions, 'button', 'tmd-icon-btn', null, this.themeIcon(this.app.storage.theme));
             themeBtn.type = 'button';
             themeBtn.title = this.lang.toggle_theme || 'Theme';
             themeBtn.onclick = async () => {
@@ -1559,17 +1792,41 @@ class UIManager {
         const historyContainer = Utils.$el(dialog, 'div', 'tmd-modal-content');
         const settingsContainer = Utils.$el(dialog, 'div', 'tmd-modal-settings');
 
-        this.bindSheetClose(wrapper, dialog, close);
+        this.bindSheetClose(dialog, close);
+        return { wrapper, titleEl, backBtn, settingsBtn, clearBtn, historyContainer, settingsContainer };
+    }
 
-        return {
-            wrapper, titleEl, backBtn, settingsBtn, clearBtn,
-            historyContainer, settingsContainer
+    mountPagedList(historyContainer, items, listParent, renderItem) {
+        const moreBtn = Utils.$el(historyContainer, 'button', 'tmd-load-more', this.lang.load_more || 'Load more');
+        moreBtn.type = 'button';
+        let shown = 0;
+        const append = () => {
+            const next = Math.min(shown + Config.PAGE_SIZE, items.length);
+            const frag = document.createDocumentFragment();
+            for (let i = shown; i < next; i++) renderItem(frag, items[i]);
+            listParent.appendChild(frag);
+            shown = next;
+            moreBtn.style.display = shown < items.length ? 'block' : 'none';
         };
+        moreBtn.onclick = append;
+        append();
+    }
+
+    createLazyThumb(parent, rawThumb) {
+        const url = Utils.expandThumb(rawThumb);
+        if (!url) return null;
+        const img = Utils.$el(parent, 'img', 'tmd-thumb');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.src = url;
+        return img;
     }
 
     renderHistoryView(historyContainer, titleEl, backBtn, settingsBtn, clearBtn, settingsContainer, updateView) {
-        const histLen = this.app.storage.history.length;
-        titleEl.textContent = `${this.lang.history || 'History'} (${histLen})`;
+        const updateTitle = () => {
+            titleEl.textContent = `${this.lang.history || 'History'} (${this.app.storage.history.length})`;
+        };
+        updateTitle();
         backBtn.style.display = 'none';
         settingsBtn.style.display = 'flex';
         clearBtn.style.display = 'flex';
@@ -1577,101 +1834,59 @@ class UIManager {
         settingsContainer.style.display = 'none';
         historyContainer.textContent = '';
 
-        if (histLen === 0) {
+        if (this.app.storage.history.length === 0) {
             Utils.$el(historyContainer, 'p', 'tmd-empty-text', this.lang.empty || 'Empty');
             return;
         }
 
+        const onDeleted = () => {
+            updateTitle();
+            if (this.app.storage.history.length === 0) updateView();
+        };
+
+        const tableLang = this.lang.table || {};
+        const items = [...this.app.storage.history].reverse();
+
         if (this.app.env.isMobile) {
-            this.renderHistoryCards(historyContainer, updateView);
+            const list = Utils.$el(historyContainer, 'div', 'tmd-card-list');
+            this.mountPagedList(historyContainer, items, list, (frag, item) => {
+                const card = Utils.$el(frag, 'div', 'tmd-card');
+                this.createLazyThumb(card, item.thumb);
+                const body = Utils.$el(card, 'div', 'tmd-card-body');
+                Utils.$el(body, 'div', 'tmd-card-user', item.user || '-');
+                Utils.$el(body, 'div', 'tmd-card-meta', `${item.type || '-'} · ${this.formatDt(item.time)}`);
+
+                const actions = Utils.$el(card, 'div', 'tmd-card-actions');
+                const delBtn = Utils.$el(actions, 'button', 'tmd-action-btn del', tableLang.del || 'Delete');
+                delBtn.type = 'button';
+                this.bindHistoryItemActions(null, delBtn, item, card, onDeleted);
+                card.addEventListener('click', e => {
+                    if (e.target.closest('button')) return;
+                    window.open(`https://x.com/i/status/${StorageManager.baseStatusId(item.id)}`, '_blank');
+                });
+            });
         } else {
-            this.renderHistoryTable(historyContainer, updateView);
+            const tableWrap = Utils.$el(historyContainer, 'div', 'tmd-table-wrapper');
+            const table = Utils.$el(tableWrap, 'table', 'tmd-table');
+            const trHead = Utils.$el(Utils.$el(table, 'thead'), 'tr');
+            ['thumb', 'user', 'type', 'postTime', 'downTime', 'action'].forEach(k => {
+                Utils.$el(trHead, 'th', '', tableLang[k] || k);
+            });
+            const tbody = Utils.$el(table, 'tbody');
+            this.mountPagedList(historyContainer, items, tbody, (frag, item) => {
+                const tr = Utils.$el(frag, 'tr');
+                const tdThumb = Utils.$el(tr, 'td');
+                if (!this.createLazyThumb(tdThumb, item.thumb)) tdThumb.textContent = '-';
+                Utils.$el(tr, 'td', '', item.user || '-');
+                Utils.$el(tr, 'td', '', item.type || '-');
+                Utils.$el(tr, 'td', '', this.formatDt(item.postTime));
+                Utils.$el(tr, 'td', '', this.formatDt(item.time));
+                const tdAction = Utils.$el(tr, 'td');
+                const goBtn = Utils.$el(tdAction, 'button', 'tmd-action-btn', tableLang.go || 'Go');
+                const delBtn = Utils.$el(tdAction, 'button', 'tmd-action-btn del', tableLang.del || 'Delete');
+                this.bindHistoryItemActions(goBtn, delBtn, item, tr, onDeleted);
+            });
         }
-    }
-
-    renderHistoryCards(historyContainer, updateView) {
-        const tableLang = this.lang.table || {};
-        const items = this.reversedHistory();
-        const list = Utils.$el(historyContainer, 'div', 'tmd-card-list');
-        const moreBtn = Utils.$el(historyContainer, 'button', 'tmd-load-more', this.lang.load_more || 'Load more');
-        moreBtn.type = 'button';
-        let shown = 0;
-        const append = () => {
-            const next = Math.min(shown + 80, items.length);
-            for (let i = shown; i < next; i++) this.appendHistoryCard(list, items[i], tableLang, updateView);
-            shown = next;
-            moreBtn.style.display = shown < items.length ? 'block' : 'none';
-        };
-        moreBtn.onclick = append;
-        append();
-    }
-
-    appendHistoryCard(list, item, tableLang, updateView) {
-        const card = Utils.$el(list, 'div', 'tmd-card');
-        card.style.cursor = 'pointer';
-        if (item.thumb) {
-            const img = Utils.$el(card, 'img', 'tmd-thumb');
-            img.src = item.thumb;
-        }
-        const body = Utils.$el(card, 'div', 'tmd-card-body');
-        Utils.$el(body, 'div', 'tmd-card-user', item.user || '-');
-        Utils.$el(body, 'div', 'tmd-card-meta', `${item.type || '-'} · ${this.formatDt(item.time)}`);
-
-        const actions = Utils.$el(card, 'div', 'tmd-card-actions');
-        const delBtn = Utils.$el(actions, 'button', 'tmd-action-btn del', tableLang.del || 'Delete');
-        delBtn.type = 'button';
-        this.bindHistoryItemActions(null, delBtn, item, updateView);
-        card.addEventListener('click', e => {
-            if (e.target.closest('button')) return;
-            window.open(`https://x.com/i/status/${item.id}`, '_blank');
-        });
-    }
-
-    renderHistoryTable(historyContainer, updateView) {
-        const tableLang = this.lang.table || {};
-        const items = this.reversedHistory();
-        const tableWrap = Utils.$el(historyContainer, 'div', 'tmd-table-wrapper');
-        const table = Utils.$el(tableWrap, 'table', 'tmd-table');
-        const thead = Utils.$el(table, 'thead');
-        const trHead = Utils.$el(thead, 'tr');
-        ['thumb', 'user', 'type', 'postTime', 'downTime', 'action'].forEach(k => {
-            const th = Utils.$el(trHead, 'th');
-            Utils.$el(th, 'div', 'tmd-th-inner', tableLang[k] || k);
-        });
-
-        const tbody = Utils.$el(table, 'tbody');
-        const moreBtn = Utils.$el(historyContainer, 'button', 'tmd-load-more', this.lang.load_more || 'Load more');
-        moreBtn.type = 'button';
-        let shown = 0;
-        const append = () => {
-            const next = Math.min(shown + 80, items.length);
-            for (let i = shown; i < next; i++) this.appendHistoryRow(tbody, items[i], tableLang, updateView);
-            shown = next;
-            moreBtn.style.display = shown < items.length ? 'block' : 'none';
-        };
-        moreBtn.onclick = append;
-        append();
-    }
-
-    appendHistoryRow(tbody, item, tableLang, updateView) {
-        const tr = Utils.$el(tbody, 'tr');
-        const tdThumb = Utils.$el(tr, 'td');
-        if (item.thumb) {
-            const img = Utils.$el(tdThumb, 'img', 'tmd-thumb');
-            img.src = item.thumb;
-        } else {
-            tdThumb.textContent = '-';
-        }
-
-        Utils.$el(tr, 'td', '', item.user || '-');
-        Utils.$el(tr, 'td', '', item.type || '-');
-        Utils.$el(tr, 'td', '', this.formatDt(item.postTime));
-        Utils.$el(tr, 'td', '', this.formatDt(item.time));
-
-        const tdAction = Utils.$el(tr, 'td');
-        const goBtn = Utils.$el(tdAction, 'button', 'tmd-action-btn', tableLang.go || 'Go');
-        const delBtn = Utils.$el(tdAction, 'button', 'tmd-action-btn del', tableLang.del || 'Delete');
-        this.bindHistoryItemActions(goBtn, delBtn, item, updateView);
     }
 
     bindFilenamePatternUI(settingsContainer, dialogLang, wrapper) {
@@ -1679,147 +1894,131 @@ class UIManager {
         const isMobile = this.app.env.isMobile;
 
         if (isMobile) {
-            const lang_row = Utils.$el(settingsContainer, 'div', 'tmd-option-row');
-            Utils.$el(lang_row, 'label', 'tmd-pattern-label', this.lang.language || 'Language');
-            const langSelect = Utils.$el(lang_row, 'select', 'tmd-lang-select tmd-option-select');
-            this.fillLangSelect(langSelect);
-            langSelect.onchange = async () => {
-                await this.app.storage.setSetting('tmd_lang', langSelect.value);
-                this.closeModal(wrapper);
-                this.showModal('settings');
-            };
+            const langRow = Utils.$el(settingsContainer, 'div', 'tmd-option-row');
+            Utils.$el(langRow, 'label', 'tmd-pattern-label', this.lang.language || 'Language');
+            langRow.appendChild(this.createLangSelect(wrapper, () => 'settings', 'tmd-option-select'));
 
-            const theme_row = Utils.$el(settingsContainer, 'div', 'tmd-option-row');
-            Utils.$el(theme_row, 'label', 'tmd-pattern-label', this.lang.toggle_theme || 'Theme');
-            const themeSelect = Utils.$el(theme_row, 'select', 'tmd-option-select');
-            this.fillThemeSelect(themeSelect);
+            const themeRow = Utils.$el(settingsContainer, 'div', 'tmd-option-row');
+            Utils.$el(themeRow, 'label', 'tmd-pattern-label', this.lang.toggle_theme || 'Theme');
+            const themeSelect = Utils.$el(themeRow, 'select', 'tmd-option-select');
+            this.fillSelect(themeSelect, [
+                { val: 'auto', txt: this.lang.theme_auto || 'Auto' },
+                { val: 'light', txt: this.lang.theme_light || 'Light' },
+                { val: 'dark', txt: this.lang.theme_dark || 'Dark' }
+            ], this.app.storage.theme);
             themeSelect.onchange = async () => {
                 await this.app.storage.setSetting('tmd_theme', themeSelect.value);
                 this.applyChromeTheme();
             };
         }
 
-        const top_settings_row = Utils.$el(settingsContainer, 'div', 'tmd-pattern-header tmd-settings-top');
+        const topRow = Utils.$el(settingsContainer, 'div', 'tmd-pattern-header tmd-settings-top');
+        const checkCol = Utils.$el(topRow, 'div', 'tmd-checkbox-col');
 
-        const left_checkbox_group = Utils.$el(top_settings_row, 'div', 'tmd-checkbox-col');
+        const addCheckbox = (text, checked, onChange) => {
+            const label = Utils.$el(checkCol, 'label', 'tmd-checkbox-label');
+            const input = Utils.$el(label, 'input');
+            input.type = 'checkbox';
+            input.checked = checked;
+            Utils.$el(label, 'span', '', text);
+            input.onchange = () => onChange(input.checked);
+        };
 
-        const save_history_label = Utils.$el(left_checkbox_group, 'label', 'tmd-checkbox-label');
-        const save_history_input = Utils.$el(save_history_label, 'input');
-        save_history_input.type = 'checkbox';
-        save_history_input.checked = this.app.storage.saveHistoryFlag;
-        Utils.$el(save_history_label, 'span', '', dialogLang.save_history || 'Remember download history');
+        addCheckbox(dialogLang.save_history || 'Remember download history', this.app.storage.saveHistoryFlag,
+            v => this.app.storage.setSetting('save_history', v));
+        addCheckbox(dialogLang.auto_bookmark || 'Auto Bookmark', this.app.storage.autoBookmarkFlag,
+            v => this.app.storage.setSetting('auto_bookmark', v));
 
-        save_history_input.onchange = () => this.app.storage.setSetting('save_history', save_history_input.checked);
-
-        const auto_bookmark_label = Utils.$el(left_checkbox_group, 'label', 'tmd-checkbox-label');
-        const auto_bookmark_input = Utils.$el(auto_bookmark_label, 'input');
-        auto_bookmark_input.type = 'checkbox';
-        auto_bookmark_input.checked = this.app.storage.autoBookmarkFlag;
-        Utils.$el(auto_bookmark_label, 'span', '', dialogLang.auto_bookmark || 'Auto Bookmark');
-        auto_bookmark_input.onchange = () => this.app.storage.setSetting('auto_bookmark', auto_bookmark_input.checked);
-
-        if (!this.app.env.isMobile) {
-            const shortcut_label = Utils.$el(top_settings_row, 'div', 'tmd-pattern-label tmd-shortcut-row');
-            shortcut_label.textContent = dialogLang.shortcut || 'Shortcut:';
-            const shortcut_input = Utils.$el(shortcut_label, 'input', 'tmd-textarea tmd-shortcut-input');
-            shortcut_input.maxLength = 1;
-            shortcut_input.value = this.app.storage.shortcutKey || 'D';
-            shortcut_input.oninput = () => { shortcut_input.value = shortcut_input.value.toUpperCase(); };
-            shortcut_input.onchange = () => this.app.storage.setSetting('shortcut_key', shortcut_input.value || 'D');
+        if (!isMobile) {
+            const shortcutLabel = Utils.$el(topRow, 'div', 'tmd-pattern-label tmd-shortcut-row');
+            shortcutLabel.textContent = dialogLang.shortcut || 'Shortcut:';
+            const shortcutInput = Utils.$el(shortcutLabel, 'input', 'tmd-textarea tmd-shortcut-input');
+            shortcutInput.maxLength = 1;
+            shortcutInput.value = this.app.storage.shortcutKey || 'D';
+            shortcutInput.oninput = () => { shortcutInput.value = shortcutInput.value.toUpperCase(); };
+            shortcutInput.onchange = () => this.app.storage.setSetting('shortcut_key', shortcutInput.value || 'D');
         }
 
-        const extra_options = Utils.$el(settingsContainer, 'div', 'tmd-extra-options');
-
-        const history_row = Utils.$el(extra_options, 'div', 'tmd-option-row');
-        Utils.$el(history_row, 'label', 'tmd-pattern-label', dialogLang.history_limit || 'History limit:');
-        const history_limit_select = Utils.$el(history_row, 'select', 'tmd-option-select');
-        this.fillSelect(
-            history_limit_select,
+        const extra = Utils.$el(settingsContainer, 'div', 'tmd-extra-options');
+        const historyRow = Utils.$el(extra, 'div', 'tmd-option-row');
+        Utils.$el(historyRow, 'label', 'tmd-pattern-label', dialogLang.history_limit || 'History limit:');
+        const historySelect = Utils.$el(historyRow, 'select', 'tmd-option-select');
+        this.fillSelect(historySelect,
             StorageManager.HISTORY_LIMIT_OPTIONS.map(val => ({
-                val,
-                txt: val === 0 ? (dialogLang.history_unlimited || 'Unlimited') : String(val)
-            })),
-            this.app.storage.historyLimit
-        );
-        history_limit_select.onchange = () => this.app.storage.setSetting('history_limit', Number(history_limit_select.value));
+                val, txt: val === 0 ? (dialogLang.history_unlimited || 'Unlimited') : String(val)
+            })), this.app.storage.historyLimit);
+        historySelect.onchange = () => this.app.storage.setSetting('history_limit', Number(historySelect.value));
 
-        if (!this.app.env.isMobile) {
-            const timeout_row = Utils.$el(extra_options, 'div', 'tmd-option-row');
-            Utils.$el(timeout_row, 'label', 'tmd-pattern-label', dialogLang.download_timeout || 'Download timeout:');
-            const timeout_select = Utils.$el(timeout_row, 'select', 'tmd-option-select');
-            const timeoutLabels = {
+        if (!isMobile) {
+            const timeoutRow = Utils.$el(extra, 'div', 'tmd-option-row');
+            Utils.$el(timeoutRow, 'label', 'tmd-pattern-label', dialogLang.download_timeout || 'Download timeout:');
+            const timeoutSelect = Utils.$el(timeoutRow, 'select', 'tmd-option-select');
+            const labels = {
                 30000: dialogLang.timeout_30s || '30 sec',
                 45000: dialogLang.timeout_45s || '45 sec',
                 90000: dialogLang.timeout_90s || '90 sec'
             };
-            this.fillSelect(
-                timeout_select,
-                StorageManager.TIMEOUT_OPTIONS.map(val => ({
-                    val,
-                    txt: timeoutLabels[val] || String(val)
-                })),
-                this.app.storage.downloadTimeoutMs
-            );
-            timeout_select.onchange = () => this.app.storage.setSetting('download_timeout', Number(timeout_select.value));
+            this.fillSelect(timeoutSelect,
+                StorageManager.TIMEOUT_OPTIONS.map(val => ({ val, txt: labels[val] || String(val) })),
+                this.app.storage.downloadTimeoutMs);
+            timeoutSelect.onchange = () => this.app.storage.setSetting('download_timeout', Number(timeoutSelect.value));
         }
 
-        const clearHistoryBtn = Utils.$el(extra_options, 'button', 'tmd-btn-clear-history', dialogLang.clear_history || 'Clear History');
+        const clearHistoryBtn = Utils.$el(extra, 'button', 'tmd-btn-clear-history', dialogLang.clear_history || 'Clear History');
         clearHistoryBtn.onclick = () => this.confirmClearHistory();
 
-        const pattern_header = Utils.$el(settingsContainer, 'div', 'tmd-pattern-header tmd-pattern-block');
-        Utils.$el(pattern_header, 'label', 'tmd-pattern-label', dialogLang.pattern || 'File Pattern');
-        const resetBtn = Utils.$el(pattern_header, 'button', 'tmd-btn-reset', dialogLang.reset || '(Reset)');
+        const patternHeader = Utils.$el(settingsContainer, 'div', 'tmd-pattern-header tmd-pattern-block');
+        Utils.$el(patternHeader, 'label', 'tmd-pattern-label', dialogLang.pattern || 'File Pattern');
+        const resetBtn = Utils.$el(patternHeader, 'button', 'tmd-btn-reset', dialogLang.reset || '(Reset)');
 
-        const pattern_input = Utils.$el(settingsContainer, 'textarea', 'tmd-textarea');
-        let tag_container;
+        const patternInput = Utils.$el(settingsContainer, 'textarea', 'tmd-textarea');
+        let tagContainer;
         if (isMobile) {
             const details = Utils.$el(settingsContainer, 'details', 'tmd-tag-details');
             Utils.$el(details, 'summary', '', dialogLang.pattern_tags || 'Filename tags');
-            tag_container = Utils.$el(details, 'div', 'tmd-tag-container');
+            tagContainer = Utils.$el(details, 'div', 'tmd-tag-container');
         } else {
-            tag_container = Utils.$el(settingsContainer, 'div', 'tmd-tag-container');
+            tagContainer = Utils.$el(settingsContainer, 'div', 'tmd-tag-container');
         }
 
         const tagsDict = dialogLang.tags || {};
-        const validTagsKeys = Object.keys(tagsDict);
-
-        validTagsKeys.forEach(tagText => {
-            const tagBtn = Utils.$el(tag_container, 'div', 'tmd-available-tag', tagsDict[tagText]);
-            tagBtn.onclick = () => {
-                const start = pattern_input.selectionStart || 0;
-                const end = pattern_input.selectionEnd || 0;
-                const val = pattern_input.value || '';
-                pattern_input.value = val.substring(0, start) + tagText + val.substring(end);
-                pattern_input.selectionStart = pattern_input.selectionEnd = start + tagText.length;
-                pattern_input.focus();
-                updatePreview();
-                persistPattern();
-            };
-        });
-
-        Utils.$el(settingsContainer, 'div', 'tmd-pattern-hint', dialogLang.pattern_hint || 'Advanced: {date-time:YYYYMMDD}, {date-time-local:…}, {full-text:50}');
-
-        Utils.$el(settingsContainer, 'div', 'tmd-pattern-label tmd-preview-label', dialogLang.preview || 'Preview:');
-        const preview_box = Utils.$el(settingsContainer, 'div', 'tmd-preview-box');
-        const preview_error = Utils.$el(settingsContainer, 'div', 'tmd-preview-error', dialogLang.empty_pattern || 'Empty');
-        const doneBtn = Utils.$el(settingsContainer, 'button', 'tmd-btn-save', dialogLang.save || dialogLang.done || 'Save');
-
         const persistPattern = () => {
-            const val = pattern_input.value.trim();
+            const val = patternInput.value.trim();
             if (!val) return;
             this.app.storage.setSetting('filename', val);
         };
+        const debouncedPersist = Utils.debounce(persistPattern, 300);
+
+        Object.keys(tagsDict).forEach(tagText => {
+            const tagBtn = Utils.$el(tagContainer, 'div', 'tmd-available-tag', tagsDict[tagText]);
+            tagBtn.onclick = () => {
+                const start = patternInput.selectionStart || 0;
+                const end = patternInput.selectionEnd || 0;
+                const val = patternInput.value || '';
+                patternInput.value = val.substring(0, start) + tagText + val.substring(end);
+                patternInput.selectionStart = patternInput.selectionEnd = start + tagText.length;
+                patternInput.focus();
+                updatePreview();
+                debouncedPersist();
+            };
+        });
+
+        Utils.$el(settingsContainer, 'div', 'tmd-pattern-hint', dialogLang.pattern_hint || '');
+        Utils.$el(settingsContainer, 'div', 'tmd-pattern-label tmd-preview-label', dialogLang.preview || 'Preview:');
+        const previewBox = Utils.$el(settingsContainer, 'div', 'tmd-preview-box');
+        const previewError = Utils.$el(settingsContainer, 'div', 'tmd-preview-error', dialogLang.empty_pattern || 'Empty');
+        const doneBtn = Utils.$el(settingsContainer, 'button', 'tmd-btn-save', dialogLang.close || 'Close');
 
         const updatePreview = () => {
-            const val = pattern_input.value.trim();
+            const val = patternInput.value.trim();
             if (!val) {
-                preview_error.style.display = 'block';
-                preview_box.style.display = 'none';
+                previewError.style.display = 'block';
+                previewBox.style.display = 'none';
                 doneBtn.disabled = true;
                 return;
             }
-            preview_error.style.display = 'none';
-            preview_box.style.display = 'block';
+            previewError.style.display = 'none';
+            previewBox.style.display = 'block';
             doneBtn.disabled = false;
 
             const mockInfo = {
@@ -1834,23 +2033,30 @@ class UIManager {
             mockInfo['date-time-local'] = Utils.formatDate(Date.now(), datetime, true);
             mockInfo['full-text'] = 'Full Text'.substring(0, textLength);
 
-            preview_box.textContent = Utils.buildFilename(out, mockInfo, { literalExt: 'jpg' });
+            previewBox.textContent = Utils.buildFilename(out, mockInfo, { literalExt: 'jpg' });
         };
 
         resetBtn.onclick = () => {
-            pattern_input.value = Config.defaultFilename;
+            patternInput.value = Config.defaultFilename;
             updatePreview();
             persistPattern();
         };
 
-        pattern_input.addEventListener('input', () => {
+        patternInput.addEventListener('input', () => {
             updatePreview();
+            debouncedPersist();
+        });
+        patternInput.addEventListener('blur', () => {
+            debouncedPersist.cancel();
             persistPattern();
         });
-        pattern_input.value = this.app.storage.filenamePattern || Config.defaultFilename;
+
+        patternInput.value = this.app.storage.filenamePattern || Config.defaultFilename;
         updatePreview();
 
         doneBtn.onclick = () => {
+            debouncedPersist.cancel();
+            persistPattern();
             Utils.showToast(this.lang.saved || 'Saved');
             this.closeModal(wrapper);
         };
@@ -1859,41 +2065,48 @@ class UIManager {
     extractStatusId(href) {
         if (!href) return null;
         const part = href.split('/status/')[1];
-        if (!part) return null;
-        return part.split(/[\/\?#]/)[0] || null;
+        return part ? (part.split(/[/?#]/)[0] || null) : null;
     }
 
     extractMediaIndex(href) {
-        const m = (href || '').match(/\/(?:photo|video)\/(\d+)/);
+        const m = (href || '').match(Config.STATUS_MEDIA_INDEX_RE);
         return m ? m[1] : null;
+    }
+
+    findPrimaryStatusId(article) {
+        // 优先取时间戳所在的推文链接，避免误抓引用推或正文里的 /status/ 链接
+        const timeLink = article.querySelector('time')?.closest('a[href*="/status/"]');
+        if (timeLink) return this.extractStatusId(timeLink.href);
+        const anyLink = article.querySelector('a[href*="/status/"]');
+        return anyLink ? this.extractStatusId(anyLink.href) : null;
     }
 
     addButtonsToArticle(article) {
         if (!article) return;
 
-        const statusLink = article.querySelector('a[href*="/status/"]');
-        const status_id = statusLink ? this.extractStatusId(statusLink.href) : null;
+        const statusId = this.findPrimaryStatusId(article);
         const boundId = article.dataset.tmdStatus;
-
-        if (boundId && status_id && boundId !== status_id) {
+        if (boundId && statusId && boundId !== statusId) {
             article.querySelectorAll('.tmd-down').forEach(el => el.remove());
             delete article.dataset.tmdStatus;
         }
+        if (!statusId) return;
 
-        if (!status_id) return;
+        let retweeterName = '';
+        let retweeterId = '';
 
-        let retweeter_name = '';
-        let retweeter_id = '';
-
-        const media = article.querySelector(['a[href*="/photo/1"]', 'div[role="progressbar"]', 'button[data-testid="playButton"]', 'a[href="/settings/content_you_see"]', 'div.media-image-container', 'div.media-preview-container', 'div[aria-labelledby]>div:first-child>div[role="button"][tabindex="0"]'].join(','));
+        // 移除易误判投票/加载条的 div[role="progressbar"]，补上 a[href*="/video/"]
+        const media = article.querySelector(
+            'a[href*="/photo/1"],a[href*="/video/"],button[data-testid="playButton"],a[href="/settings/content_you_see"],div.media-image-container,div.media-preview-container,div[data-testid="videoPlayer"]'
+        );
         if (media) {
             const socialContext = article.querySelector('[data-testid="socialContext"]');
             if (socialContext) {
                 const rawText = socialContext.textContent.trim();
                 const lastSpaceIndex = rawText.lastIndexOf(' ');
-                retweeter_name = lastSpaceIndex !== -1 ? rawText.substring(0, lastSpaceIndex).trim() : rawText;
+                retweeterName = lastSpaceIndex !== -1 ? rawText.substring(0, lastSpaceIndex).trim() : rawText;
                 const href = socialContext.closest('a')?.getAttribute('href');
-                retweeter_id = href ? href.replace('/', '') : '';
+                retweeterId = href ? href.split(/[?#]/)[0].replace(/^\/+/, '') : '';
             }
 
             const hasToolbar = article.querySelector('.tmd-down:not(.tmd-img):not(.tmd-media)');
@@ -1902,22 +2115,21 @@ class UIManager {
                 const shareCandidates = Array.from(group.querySelectorAll(':scope>div>div, li.tweet-action-item>a, li.tweet-detail-action-item>a'));
                 const lastShare = shareCandidates.pop();
                 if (lastShare && lastShare.parentNode) {
-                    const btn_share = lastShare.parentNode;
-                    const btn_down = btn_share.cloneNode(true);
+                    const btnShare = lastShare.parentNode;
+                    const btnDown = btnShare.cloneNode(true);
+                    btnDown.querySelector('button')?.removeAttribute('disabled');
+                    const svg = btnDown.querySelector('svg');
+                    if (svg) svg.innerHTML = Config.svgUse;
 
-                    btn_down.querySelector('button')?.removeAttribute('disabled');
-                    const svg = btn_down.querySelector('svg');
-                    if (svg) svg.innerHTML = Config.svg;
+                    const { css, title } = this.downloadBtnState(statusId);
+                    btnDown.classList.add('tmd-down');
+                    this.setButtonStatus(btnDown, css, title);
 
-                    const { css, title } = this.downloadBtnState(status_id);
-                    btn_down.classList.add('tmd-down');
-                    this.setButtonStatus(btn_down, css, title);
-
-                    btn_share.parentNode.insertBefore(btn_down, btn_share.nextSibling);
-                    this.wireDownloadBtn(btn_down, {
-                        statusId: status_id, article, retweeterName: retweeter_name, retweeterId: retweeter_id
+                    btnShare.parentNode.insertBefore(btnDown, btnShare.nextSibling);
+                    this.wireDownloadBtn(btnDown, {
+                        statusId, article, retweeterName, retweeterId
                     });
-                    article.dataset.tmdStatus = status_id;
+                    article.dataset.tmdStatus = statusId;
                 }
             }
         }
@@ -1929,14 +2141,15 @@ class UIManager {
                 if (!parent || parent.querySelector('.tmd-img')) return;
                 const index = this.extractMediaIndex(img.href);
                 if (!index) return;
-                this.attachImgOverlay(parent, status_id, index, article, retweeter_name, retweeter_id);
-                article.dataset.tmdStatus = status_id;
+                this.attachImgOverlay(parent, statusId, index, article, retweeterName, retweeterId);
+                article.dataset.tmdStatus = statusId;
             });
         }
     }
 
     isDialogish(node) {
         if (!node || node.nodeType !== 1) return false;
+        if (node.classList && (node.classList.contains('tmd-modal-wrapper') || node.classList.contains('tmd-toast'))) return false;
         if (node.getAttribute && node.getAttribute('role') === 'dialog') return true;
         if (node.closest && node.closest('[role="dialog"]')) return true;
         return !!(node.querySelector && node.querySelector('[role="dialog"]'));
@@ -1957,10 +2170,10 @@ class UIManager {
             if (items.length) this.addButtonsToMediaList(Array.from(items));
             dialog.querySelectorAll('a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]').forEach(a => {
                 if (!a.parentNode || a.parentNode.querySelector('.tmd-img')) return;
-                const status_id = this.extractStatusId(a.href);
+                const statusId = this.extractStatusId(a.href);
                 const index = this.extractMediaIndex(a.href);
-                if (!status_id || !index) return;
-                this.attachImgOverlay(a.parentNode, status_id, index, dialog);
+                if (!statusId || !index) return;
+                this.attachImgOverlay(a.parentNode, statusId, index, dialog);
             });
         });
     }
@@ -1971,20 +2184,19 @@ class UIManager {
             const statusLink = li.querySelector('a[href*="/status/"]');
             if (!statusLink || !statusLink.href) return;
 
-            const status_id = this.extractStatusId(statusLink.href);
-            if (!status_id) return;
+            const statusId = this.extractStatusId(statusLink.href);
+            if (!statusId) return;
 
-            if (li.dataset.tmdStatus === status_id && li.querySelector('.tmd-down')) return;
-            if (li.dataset.tmdStatus && li.dataset.tmdStatus !== status_id) {
+            if (li.dataset.tmdStatus === statusId && li.querySelector('.tmd-down')) return;
+            if (li.dataset.tmdStatus && li.dataset.tmdStatus !== statusId) {
                 li.querySelectorAll('.tmd-down').forEach(el => el.remove());
             }
 
-            const { css, title } = this.downloadBtnState(status_id);
-            const btn_down = this.createMediaDownloadBtn('tmd-media', css, title);
-
-            li.appendChild(btn_down);
-            this.wireDownloadBtn(btn_down, { statusId: status_id });
-            li.dataset.tmdStatus = status_id;
+            const { css, title } = this.downloadBtnState(statusId);
+            const btnDown = this.createMediaDownloadBtn('tmd-media', css, title);
+            li.appendChild(btnDown);
+            this.wireDownloadBtn(btnDown, { statusId });
+            li.dataset.tmdStatus = statusId;
         });
     }
 }
@@ -2002,40 +2214,54 @@ class TwitterMediaDownloaderApp {
     }
 
     async init() {
+        // document-start 阶段第一时间挂载网络 Hook，不错过首屏请求
         QueryIdResolver.installNetworkHook();
         await this.storage.init();
-        this.ui.lang = this.ui.getLang();
-        this.ui.injectCSS();
-        this.ui.renderHistoryUI();
 
-        if (!this.env.isMobile) {
-            document.addEventListener('mouseover', e => {
-                let container = e.target.closest('article') || e.target.closest('[role="dialog"]') || e.target.closest('div[aria-labelledby]');
-                if (container) this.hoveredContainer = container;
-            });
+        const bootUI = () => {
+            this.ui.lang = this.ui.getLang();
+            this.ui.injectCSS();
+            this.ui.renderHistoryUI();
+            this.bindDesktopHotkeys();
+            this.startObserver();
+        };
 
-            document.addEventListener('keydown', e => {
-                if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return;
-                if (document.querySelector('.tmd-modal-wrapper')) return;
-                if (this.storage.shortcutKey && e.key.toUpperCase() === this.storage.shortcutKey.toUpperCase()) {
-                    let container = this.hoveredContainer;
-                    if (!container || !document.body.contains(container)) {
-                        container = document.querySelector('[role="dialog"]') || document.querySelector('article');
-                    }
-                    if (container) {
-                        const btn = container.querySelector('.tmd-img:hover') || container.querySelector('.tmd-media:hover') || container.querySelector('.tmd-down');
-                        if (btn && !btn.classList.contains('loading')) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (typeof btn.onclick === 'function') btn.onclick(e);
-                            else btn.click();
-                        }
-                    }
-                }
-            });
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', bootUI, { once: true });
+        } else {
+            bootUI();
         }
+    }
 
-        this.startObserver();
+    bindDesktopHotkeys() {
+        if (this.env.isMobile) return;
+        document.addEventListener('mouseover', e => {
+            const container = e.target.closest('article') || e.target.closest('[role="dialog"]') || e.target.closest('div[aria-labelledby]');
+            if (container) this.hoveredContainer = container;
+        }, { passive: true });
+
+        document.addEventListener('keydown', e => {
+            // 排除 Ctrl/Meta/Alt 组合键与输入法组合态，避免劫持 Ctrl+D / Alt+D
+            if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+            const target = e.target;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+            if (document.querySelector('.tmd-modal-wrapper')) return;
+            if (!this.storage.shortcutKey || !e.key || e.key.toUpperCase() !== this.storage.shortcutKey.toUpperCase()) return;
+
+            let container = this.hoveredContainer;
+            if (!container || !document.body.contains(container)) {
+                container = document.querySelector('[role="dialog"]') || document.querySelector('article');
+            }
+            if (!container) return;
+
+            const btn = container.querySelector('.tmd-img:hover') || container.querySelector('.tmd-media:hover') || container.querySelector('.tmd-down');
+            if (btn && !btn.classList.contains('loading')) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (typeof btn.onclick === 'function') btn.onclick(e);
+                else btn.click();
+            }
+        });
     }
 
     findObserveRoot() {
@@ -2045,8 +2271,15 @@ class TwitterMediaDownloaderApp {
     }
 
     startObserver() {
+        const isOwnNode = (node) => node.classList && (
+            node.classList.contains('tmd-down')
+            || node.classList.contains('tmd-toast')
+            || node.classList.contains('tmd-modal-wrapper')
+            || node.classList.contains('tmd-history-btn')
+        );
+
         const processNode = (node) => {
-            if (!node || node.nodeType !== 1) return;
+            if (!node || node.nodeType !== 1 || isOwnNode(node)) return;
             const articleSelf = node.tagName === 'ARTICLE' ? node : (node.closest && node.closest('article'));
             if (articleSelf) {
                 this.ui.addButtonsToArticle(articleSelf);
@@ -2072,6 +2305,7 @@ class TwitterMediaDownloaderApp {
         };
 
         const schedule = (node) => {
+            if (!node || node.nodeType !== 1 || isOwnNode(node)) return;
             this._pendingNodes.add(node);
             if (!this._flushScheduled) {
                 this._flushScheduled = true;
@@ -2081,12 +2315,12 @@ class TwitterMediaDownloaderApp {
 
         let rootObserver = null;
         const attach = (root) => {
-            if (rootObserver) {
-                rootObserver.disconnect();
-                rootObserver = null;
-            }
+            if (rootObserver) rootObserver.disconnect();
             rootObserver = new MutationObserver(ms => {
-                ms.forEach(m => m.addedNodes.forEach(node => schedule(node)));
+                for (let i = 0; i < ms.length; i++) {
+                    const added = ms[i].addedNodes;
+                    for (let j = 0; j < added.length; j++) schedule(added[j]);
+                }
             });
             rootObserver.observe(root, { childList: true, subtree: true });
             root.querySelectorAll && root.querySelectorAll('article:not([data-tmd-status])').forEach(a => this.ui.addButtonsToArticle(a));
@@ -2095,24 +2329,36 @@ class TwitterMediaDownloaderApp {
         let root = this.findObserveRoot();
         attach(root);
 
+        // 仅在原观察根脱离文档时才重新查找 primaryColumn，避免每次 mutation 重复 querySelector
         if (root !== document.body) {
             new MutationObserver(ms => {
-                const next = this.findObserveRoot();
-                if (next && next !== root && next !== document.body) {
-                    root = next;
-                    attach(root);
+                if (!root || !root.isConnected) {
+                    const next = this.findObserveRoot();
+                    if (next && next !== root) {
+                        root = next;
+                        attach(root);
+                    }
                 }
-                ms.forEach(m => m.addedNodes.forEach(node => {
-                    if (this.ui.isDialogish(node)) schedule(node);
-                }));
+                for (let i = 0; i < ms.length; i++) {
+                    const added = ms[i].addedNodes;
+                    for (let j = 0; j < added.length; j++) {
+                        const node = added[j];
+                        if (node.nodeType === 1 && this.ui.isDialogish(node)) schedule(node);
+                    }
+                }
             }).observe(document.body, { childList: true, subtree: true });
         }
+
         document.querySelectorAll('[role="dialog"]').forEach(d => this.ui.addLightboxButtons(d));
     }
 
-    async handleDownloadClick(btn, status_id, index, retweeter_name = 'unknown', retweeter_id = 'unknown') {
+    async handleDownloadClick(btn, statusId, index, retweeterName = 'unknown', retweeterId = 'unknown', article = null) {
         if (btn.classList.contains('loading')) return;
-        if (btn.classList.contains('exist') || btn.classList.contains('completed')) return;
+        // 已在历史中的按钮支持用户确认后重新下载，不再永久死锁
+        if (btn.classList.contains('exist') || btn.classList.contains('completed')) {
+            const msg = this.ui.lang.redownload_confirm || 'Download again?';
+            if (!confirm(msg)) return;
+        }
         this.ui.setButtonStatus(btn, 'loading');
 
         const fail = (code) => {
@@ -2121,46 +2367,29 @@ class TwitterMediaDownloaderApp {
             Utils.showToast(msg);
         };
 
-        const { out, invalid, datetime, textLength } = Utils.resolvePatternMeta(
+        const { out, datetime, textLength, usedTags } = Utils.resolvePatternMeta(
             this.storage.filenamePattern || Config.defaultFilename
         );
 
-        let tweet;
+        let tweet = null;
+        let medias = [];
+        let fromDomFallback = false;
+
         try {
-            tweet = await TwitterAPI.fetchTweetJson(status_id, this.storage);
+            tweet = await TwitterAPI.fetchTweetJson(statusId, this.storage);
+            medias = TweetUnwrapper.getMedias(tweet);
         } catch (e) {
-            fail((e && e.code) || 'API_ERROR');
-            return;
+            // GraphQL 失败时，尝试纯图片 DOM 直取兜底
+            medias = TwitterAPI.fallbackExtractPhotosFromDOM(article, statusId, index);
+            if (!medias.length) {
+                fail((e && e.code) || 'API_ERROR');
+                return;
+            }
+            fromDomFallback = true;
         }
 
-        const userResult = tweet.core?.user_results?.result || {};
-        let user = userResult.legacy || userResult.core || userResult;
-        user = {
-            screen_name: user.screen_name || user.username || 'unknown',
-            name: user.name || 'unknown'
-        };
-
-        const fullTextRaw = TweetUnwrapper.getFullText(tweet);
-
-        const info = {
-            'status-id': status_id,
-            'user-id': user.screen_name || 'unknown',
-            'fav-count': tweet.legacy.favorite_count || 0,
-            'user-name': Utils.sanitizeFilenamePart(user.name || 'unknown', invalid),
-            'date-time': Utils.formatDate(tweet.legacy.created_at, datetime),
-            'date-time-local': Utils.formatDate(tweet.legacy.created_at, datetime, true),
-            'full-text': Utils.sanitizeFilenamePart(
-                (fullTextRaw || '').replace(/\s*https:\/\/t\.co\/\w+/g, '').replaceAll(/\n+/g, '\n'),
-                invalid
-            ).substring(0, textLength),
-            'rt-user-name': Utils.sanitizeFilenamePart(retweeter_name, invalid),
-            'rt-user-id': retweeter_id || 'unknown'
-        };
-
-        let medias = TweetUnwrapper.getMedias(tweet);
-        info['media-count'] = medias.length;
-
-        if (index) {
+        const totalMediaCount = medias.length;
+        if (!fromDomFallback && index) {
             const idx = parseInt(index, 10) - 1;
             medias = medias[idx] ? [medias[idx]] : [];
         }
@@ -2170,8 +2399,40 @@ class TwitterMediaDownloaderApp {
             return;
         }
 
+        const userResult = tweet?.core?.user_results?.result || {};
+        const rawUser = userResult.legacy || userResult.core || userResult;
+        const userScreenName = rawUser.screen_name || rawUser.username || 'unknown';
+        const userDisplayName = rawUser.name || 'unknown';
+
+        // 按需计算标签：只对模板里实际用到的字段执行正则清洗与日期格式化
+        const info = {
+            'status-id': statusId,
+            'user-id': userScreenName,
+            'user-name': usedTags.has('user-name') ? Utils.sanitizeFilenamePart(userDisplayName) : userDisplayName,
+            'fav-count': tweet?.legacy?.favorite_count || 0,
+            'media-count': totalMediaCount,
+            'rt-user-id': retweeterId || 'unknown'
+        };
+        if (usedTags.has('rt-user-name')) {
+            info['rt-user-name'] = Utils.sanitizeFilenamePart(retweeterName);
+        }
+        if (tweet?.legacy?.created_at) {
+            if (usedTags.has('date-time')) info['date-time'] = Utils.formatDate(tweet.legacy.created_at, datetime);
+            if (usedTags.has('date-time-local')) info['date-time-local'] = Utils.formatDate(tweet.legacy.created_at, datetime, true);
+        }
+        if (usedTags.has('full-text') && tweet) {
+            const fullTextRaw = TweetUnwrapper.getFullText(tweet);
+            info['full-text'] = Utils.sanitizeFilenamePart(
+                fullTextRaw.replace(Config.TCO_RE, '').replace(/\n+/g, '\n')
+            ).substring(0, textLength);
+        }
+
+        // 默认模板不含 {index} 且不含 {file-name} 时，自动追加 -1/-2 防止多图撞名
+        const needAutoIndex = !usedTags.has('index') && !usedTags.has('file-name');
+
         let successCount = 0;
         let failCount = 0;
+        let hlsCount = 0;
         const total = medias.length;
         const toastMsg = this.ui.lang.toast_open_url;
         const isMobile = this.env.isMobile;
@@ -2180,31 +2441,33 @@ class TwitterMediaDownloaderApp {
             if (successCount + failCount < total) return;
             const ok = isMobile ? successCount > 0 : failCount === 0;
             if (ok) {
-                this.ui.setButtonStatus(btn, 'completed', this.ui.successTitle());
-                this.persistHistoryAfterDownload(status_id, info, medias, tweet);
+                this.ui.syncButtonsByStatus(statusId, index, 'completed', this.ui.successTitle());
+                // 自动书签改为下载判定成功后才触发，避免 404/HLS/失败也误加书签
+                if (article) this.ui.tryClickBookmark(article, statusId);
+                this.persistHistoryAfterDownload(statusId, index, userDisplayName, medias, tweet);
                 return;
             }
-            fail((!isMobile && successCount > 0) ? 'PARTIAL' : 'ERROR');
+            if (hlsCount === total) fail('HLS_NOT_SUPPORTED');
+            else fail((!isMobile && successCount > 0) ? 'PARTIAL' : 'ERROR');
         };
 
         medias.forEach((media, i) => {
             const picked = TweetUnwrapper.pickMediaUrl(media);
             if (!picked?.primary || picked.maybeHls) {
+                if (picked?.maybeHls) hlsCount++;
                 failCount++;
                 checkDone();
                 return;
             }
 
             const mediaUrl = picked.primary;
-            const file = mediaUrl.split('/').pop().split(/[:?]/)[0];
-            const fileName = file.split('.')[0];
-            const fileExt = file.split('.').pop() || (media.type === 'photo' ? 'jpg' : 'mp4');
+            const fallbackExt = media.type === 'photo' ? 'jpg' : 'mp4';
+            const { file, fileName, fileExt } = Utils.splitFileAndExt(mediaUrl, fallbackExt);
             const fileType = (media.type || 'photo').replace('animated_', '');
             const mediaIndex = index ? index : (i + 1);
 
             const fileInfo = {
                 ...info,
-                url: mediaUrl,
                 file,
                 'file-name': fileName,
                 'file-ext': fileExt,
@@ -2212,35 +2475,36 @@ class TwitterMediaDownloaderApp {
                 index: mediaIndex
             };
 
-            const outName = Utils.buildFilename(out, fileInfo);
-
+            const indexSuffix = (needAutoIndex && (total > 1 || index != null)) ? `-${mediaIndex}` : '';
+            const outName = Utils.buildFilename(out, fileInfo, { indexSuffix });
             const tryUrls = [mediaUrl, ...(picked.fallbacks || [])];
+
             this.queue.add({
                 url: tryUrls[0],
                 urls: tryUrls,
                 name: outName,
                 isVideo: !!picked.isVideo || fileType === 'video' || fileType === 'gif',
                 toastMsg,
-                onload: () => {
-                    successCount++;
-                    checkDone();
-                },
-                onerror: () => {
-                    failCount++;
-                    checkDone();
-                }
+                onload: () => { successCount++; checkDone(); },
+                onerror: () => { failCount++; checkDone(); }
             });
         });
     }
 
-    async persistHistoryAfterDownload(status_id, info, medias, tweet) {
+    persistHistoryAfterDownload(statusId, index, userName, medias, tweet) {
         if (!this.storage.saveHistoryFlag) return;
-        await this.storage.addHistory({
-            id: status_id,
-            user: info['user-name'],
+        const rawThumb = medias[0]?.media_url_https || '';
+        const thumbUrl = rawThumb
+            ? (rawThumb.includes('?')
+                ? rawThumb.replace(/([?&])name=[^&]+/, '$1name=small')
+                : rawThumb.replace(Config.MEDIA_SIZE_RE, '') + ':small')
+            : '';
+        this.storage.addHistory({
+            id: StorageManager.historyKey(statusId, index),
+            user: userName || '',
             type: medias.length > 1 ? 'Gallery' : (medias[0]?.type || 'photo').replace('animated_', ''),
-            postTime: new Date(tweet.legacy.created_at).getTime(),
-            thumb: medias[0]?.media_url_https ? medias[0].media_url_https + ':small' : ''
+            postTime: tweet?.legacy?.created_at ? new Date(tweet.legacy.created_at).getTime() : null,
+            thumb: thumbUrl
         });
     }
 }
