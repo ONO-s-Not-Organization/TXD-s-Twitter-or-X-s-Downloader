@@ -1,0 +1,15 @@
+{
+  "name": "txd-userscript",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node --test tests/release.test.js",
+    "check": "node tools/build.js --check",
+    "upstream": "node tools/upstream.js",
+    "release": "node tools/release.js"
+  },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

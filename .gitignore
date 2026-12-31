@@ -1,0 +1,5 @@
+node_modules/
+/.cache/
+/reports/
+*.tmp
+*.log

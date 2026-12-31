@@ -1,0 +1,54 @@
+// ==UserScript==
+// @name         TXD-s-Twitter-or-X-s-Downloader
+// @name:zh-CN   TXD-是-推特-或-X-的-下载器
+// @namespace    https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader
+// @version      26.12.31.2
+// @description  One-click download of images/videos from Twitter/X, with custom filenames, passive API cache, and history.
+// @description:zh-CN 一键下载 Twitter/X 图片和视频，支持被动接口缓存、自定义文件名与下载历史记录。
+// @author       ONO's'Not Organization
+// @homepageURL  https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader
+// @supportURL   https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/issues
+// @license      AGPL-3.0
+// @match        https://twitter.com/*
+// @match        https://x.com/*
+// @match        https://mobile.twitter.com/*
+// @match        https://mobile.x.com/*
+// @icon         data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231C1B1F' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 11l5 5 5-5M12 4v12'/%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3C/svg%3E
+// @run-at       document-start
+// @connect      twimg.com
+// @grant        unsafeWindow
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_download
+// @grant        GM_addStyle
+// @grant        GM_xmlhttpRequest
+// @grant        GM.setValue
+// @grant        GM.getValue
+// @grant        GM.download
+// @downloadURL  https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/main/TXD.user.js
+// @updateURL    https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/main/TXD.user.js
+// ==/UserScript==
+//
+// Based on ShanksSU: https://github.com/ShanksSU/twitter-media-downloader
+// Original code remains licensed under MIT. Modifications and this combined work are licensed under AGPL-3.0.
+
+/* Portions adapted from ShanksSU/twitter-media-downloader v0.4.2 (74f9b06).
+Copyright (c) 2026 ShanksSU
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. */

@@ -1,0 +1,5 @@
+*.js text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.cmd text eol=crlf
+*.txt text eol=lf
