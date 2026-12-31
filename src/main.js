@@ -13,7 +13,7 @@ export class TwitterMediaDownloaderApp {
     this.downloader = new Downloader(this.env, this.storage);
     this.queue = new DownloadQueue(this.env, this.downloader);
     this.ui = new UIManager(this);
-    this.hoveredContainer = null;
+    this.failures = new Map();
     this.jobs = new Map();
     this.partial = new WeakMap();
     this._pendingNodes = new Set();
@@ -42,26 +42,19 @@ export class TwitterMediaDownloaderApp {
 
   bindDesktopHotkeys() {
     if (this.env.isMobile) return;
-    document.addEventListener('mouseover', e => {
-      const container = e.target.closest('article') || e.target.closest('[role="dialog"]') || e.target.closest('div[aria-labelledby]');
-      if (container) this.hoveredContainer = container;
-    }, { passive: true });
-
     document.addEventListener('keydown', e => {
       // 排除 Ctrl/Meta/Alt 组合键与输入法组合态，避免劫持 Ctrl+D / Alt+D
-      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (!this.storage.shortcutEnabled || e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       const target = e.target;
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
       if (document.querySelector('.tmd-modal-wrapper')) return;
       if (!this.storage.shortcutKey || !e.key || e.key.toUpperCase() !== this.storage.shortcutKey.toUpperCase()) return;
 
-      let container = this.hoveredContainer;
-      if (!container || !document.body.contains(container)) {
-        container = document.querySelector('[role="dialog"]') || document.querySelector('article');
-      }
-      if (!container) return;
-
-      const btn = container.querySelector('.tmd-img:hover') || container.querySelector('.tmd-media:hover') || container.querySelector('.tmd-down');
+      const container = document.querySelector('article:hover') || target?.closest?.('article');
+      const dialog = document.querySelector('[role="dialog"]:hover');
+      const btn = document.querySelector('.tmd-img:hover, .tmd-media:hover') ||
+        container?.querySelector('.tmd-inline') ||
+        (dialog?.querySelectorAll('.tmd-img').length === 1 ? dialog.querySelector('.tmd-img') : null);
       if (btn && !btn.classList.contains('loading')) {
         e.preventDefault();
         e.stopPropagation();
@@ -166,11 +159,27 @@ export class TwitterMediaDownloaderApp {
     document.querySelectorAll('[role="dialog"]').forEach(d => this.ui.addLightboxButtons(d));
   }
 
+  startItem(statusId, index, article, rtName, rtId) {
+    // Detached task buttons never trigger a click on a recycled post.
+    const proxy = document.createElement('button');
+    return this.handleDownloadClick(proxy, statusId, index, rtName, rtId, article);
+  }
+
+  retryTask(item) {
+    return this.startItem(item.statusId, item.index, null, item.rtName, item.rtId);
+  }
+
+  rememberFailure(job, error, index = job.index, manual = null, thumb = job.thumb) {
+    const { statusId, user, rtName, rtId } = job;
+    const key = StorageManager.historyKey(statusId, index);
+    this.failures.set(key, { statusId, index, error, manual, thumb, user, rtName, rtId });
+    if (this.failures.size > 50) this.failures.delete(this.failures.keys().next().value);
+  }
+
   async handleDownloadClick(btn, statusId, index, retweeterName = 'unknown', retweeterId = 'unknown', article = null) {
     const key = StorageManager.historyKey(statusId, index);
-    const active = this.jobs.get(key);
-    if (active) {
-      if (active.converting) active.controller.abort();
+    if (this.jobs.has(key)) {
+      this.ui.showModal('tasks');
       return;
     }
     if (btn.classList.contains('loading')) return;
@@ -179,27 +188,34 @@ export class TwitterMediaDownloaderApp {
       const msg = this.ui.lang.redownload_confirm || 'Download again?';
       if (!confirm(msg)) return;
     }
-    const job = { controller: new AbortController(), converting: false, statusId, index };
+    const job = {
+      converting: false, statusId, index,
+      stage: 'reading', done: 0, rtName: retweeterName, rtId: retweeterId
+    };
     job.previous = this.partial.get(btn) || new Map();
+    this.failures.delete(key);
     this.jobs.set(key, job);
+    this.ui.updateTasks();
     this.ui.setButtonStatus(btn, 'loading', this.ui.lang.inProgress);
     try {
       await this.downloadPost(job, btn, statusId, index, retweeterName, retweeterId, article);
     } catch (e) {
+      this.rememberFailure(job, 'ERROR');
       console.warn('[TXD] Download failed', e?.name);
       this.ui.setButtonStatus(btn, 'failed', this.ui.errorText('ERROR'));
       Utils.showToast(this.ui.errorText('ERROR'));
     } finally {
       delete btn.dataset.progress;
       this.jobs.delete(key);
-      this.ui.refreshJobs?.();
+      this.ui.updateTasks();
       if (btn.classList.contains('loading')) this.ui.setButtonStatus(btn, 'download', this.ui.lang.download);
     }
   }
 
   async downloadPost(job, btn, statusId, index, retweeterName, retweeterId, article) {
 
-    const fail = (code) => {
+    const fail = (code, save = true) => {
+      if (save) this.rememberFailure(job, code);
       const msg = this.ui.errorText(code);
       this.ui.setButtonStatus(btn, 'failed', msg);
       Utils.showToast(msg);
@@ -265,9 +281,14 @@ export class TwitterMediaDownloaderApp {
       ).substring(0, textLength);
     }
 
+    job.total = medias.length;
+    job.user = userDisplayName;
+    job.stage = 'queued';
+    if (medias[0]?.media_url_https) job.thumb = Utils.photoUrl(medias[0].media_url_https, 'small');
+    this.ui.updateTasks();
     const results = await Promise.all(medias.map(async (media, i) => {
       const position = media.position || Number(index) || i + 1;
-      const picked = TweetUnwrapper.pickMediaUrl(media);
+      const picked = TweetUnwrapper.pickMediaUrl(media, this.storage.videoQuality);
       if (!picked?.primary || picked.maybeHls) return { position, error: picked?.maybeHls ? 'HLS_NOT_SUPPORTED' : 'MEDIA_NOT_FOUND' };
       const { file, fileName, fileExt } = Utils.splitFileAndExt(picked.primary, media.type === 'photo' ? 'jpg' : 'mp4');
       const animatedGif = media.type === 'animated_gif' && this.storage.gifFormat === 'gif';
@@ -278,21 +299,39 @@ export class TwitterMediaDownloaderApp {
       }, position, medias.length > 1 || !!index || fromDomFallback, this.storage);
       const identity = JSON.stringify([position, picked.primary, name]);
       if (job.previous.has(identity)) return job.previous.get(identity);
+      const controller = animatedGif ? new AbortController() : null;
       const result = await this.queue.add({
         url: picked.primary, urls: [picked.primary, ...picked.fallbacks], name, animatedGif, photoFormat,
-        isVideo: picked.isVideo, signal: job.controller.signal,
+        isVideo: picked.isVideo, signal: controller?.signal,
+        onStart: () => { job.stage = 'working'; job.render?.(); },
         onProgress: percent => {
+          job.controller = controller;
           job.converting = percent < 100;
           job.progress = percent;
-          if (job.row) this.ui.renderProgress(job);
+          job.render?.();
           btn.dataset.progress = percent + '%';
           btn.title = this.ui.lang.encoding + ' ' + percent + '%';
           btn.setAttribute('aria-label', btn.title);
         }
       });
+      if (controller && job.controller === controller) {
+        job.converting = false;
+        delete btn.dataset.progress;
+      }
       return { ...result, position, media, identity };
-    }));
+    }).map(promise => promise.finally(() => {
+      job.done++;
+      job.render?.();
+    })));
 
+    for (const r of results) {
+      const id = StorageManager.historyKey(statusId, r.position);
+      if (r.ok || r.submitted) this.failures.delete(id);
+      else if (r.error !== 'CANCELLED') {
+        const src = r.media?.media_url_https;
+        this.rememberFailure(job, r.error || 'ERROR', r.position, r.manual, src && Utils.photoUrl(src, 'small'));
+      }
+    }
     const complete = results.filter(r => r.ok);
     const failed = results.filter(r => !r.ok && !r.submitted);
     const allConfirmed = complete.length === results.length && (!fromDomFallback || !!index);
@@ -316,7 +355,7 @@ export class TwitterMediaDownloaderApp {
     const manual = failed.find(r => r.manual);
     if (failed.length) {
       const reason = failed.length < results.length ? 'PARTIAL' : failed[0].error || 'ERROR';
-      fail(reason);
+      fail(reason, false);
       if (this.partial.has(btn)) this.ui.setButtonStatus(btn, 'failed', this.ui.lang.retry);
       if (manual) Utils.showToast(this.ui.errorText(reason), 10000, manual.manual, this.ui.lang.openLink);
       return;
@@ -335,6 +374,8 @@ export class TwitterMediaDownloaderApp {
     this.storage.addHistory({
       id: StorageManager.historyKey(statusId, index),
       user: userName || '',
+      handle: tweet?.core?.user_results?.result?.legacy?.screen_name ||
+        tweet?.core?.user_results?.result?.core?.screen_name || '',
       type: medias.length > 1 ? 'Gallery' : (medias[0]?.type || 'photo').replace('animated_', ''),
       postTime: tweet?.legacy?.created_at ? new Date(tweet.legacy.created_at).getTime() : null,
       submitted, thumb: thumbUrl

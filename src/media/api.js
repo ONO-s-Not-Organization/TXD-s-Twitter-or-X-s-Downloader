@@ -42,7 +42,7 @@ export class TweetUnwrapper {
     return [];
   }
 
-  static pickMediaUrl(media) {
+  static pickMediaUrl(media, quality = 'best') {
     if (!media) return null;
     if (media.type === 'photo') {
       const base = media.media_url_https || media.media_url;
@@ -54,8 +54,11 @@ export class TweetUnwrapper {
     const variants = media.video_info?.variants || [];
     const mp4 = variants.filter(n => n.content_type === 'video/mp4' && n.url);
     if (mp4.length) {
-      const best = mp4.reduce((a, b) => (a.bitrate || 0) >= (b.bitrate || 0) ? a : b);
-      return { primary: best.url, fallbacks: [], isVideo: true };
+      const lowest = quality === 'small' && media.type === 'video';
+      const known = mp4.filter(v => v.bitrate > 0);
+      const selected = known.length ? known.reduce((a, b) =>
+        (lowest ? a.bitrate <= b.bitrate : a.bitrate >= b.bitrate) ? a : b) : mp4[0];
+      return { primary: selected.url, fallbacks: [], isVideo: true };
     }
     const any = variants.find(n => n.url);
     if (any) return { primary: any.url, fallbacks: [], isVideo: true, maybeHls: /m3u8/i.test(any.url) };
@@ -334,7 +337,7 @@ export class TwitterAPI {
       const cached = TweetCache.get(status_id);
       if (cached) {
         const unwrapped = TweetUnwrapper.unwrap(cached);
-        if (unwrapped && unwrapped.legacy) return unwrapped;
+        if (unwrapped?.legacy && TweetUnwrapper.getMedias(unwrapped).length) return unwrapped;
       }
     }
 

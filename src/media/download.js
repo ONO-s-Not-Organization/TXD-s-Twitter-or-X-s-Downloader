@@ -160,6 +160,7 @@ export class DownloadQueue {
   }
 
   async run(task) {
+    task.onStart?.();
     let error = 'ERROR';
     for (const url of task.urls || [task.url]) {
       for (let attempt = 0; attempt < (this.isMobile ? 1 : 3); attempt++) {

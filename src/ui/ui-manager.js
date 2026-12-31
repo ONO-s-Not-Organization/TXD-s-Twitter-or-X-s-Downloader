@@ -1,7 +1,8 @@
+import { Panel } from './panel.js';
 import styles from './style.css';
 import { Config } from '../core/config.js';
 import { language } from './language.js';
-import { svgSymbols, svgUse, icon_svg } from './icons.js';
+import { svgSymbols, svgUse } from './icons.js';
 import { Utils } from '../core/utils.js';
 import { StorageManager } from '../core/storage.js';
 
@@ -104,11 +105,6 @@ export class UIManager {
     }
   }
 
-  themeIcon(pref) {
-    if (pref === 'auto') return icon_svg.auto;
-    return pref === 'dark' ? icon_svg.moon : icon_svg.sun;
-  }
-
   downloadBtnState(statusId, index = null) {
     const exist = this.app.storage.isDownloaded(statusId, index);
     return {
@@ -129,9 +125,38 @@ export class UIManager {
   wireDownloadBtn(btn, { statusId, index = null, article = null, retweeterName = 'unknown', retweeterId = 'unknown' }) {
     btn.dataset.tmdBtnId = statusId;
     if (index != null) btn.dataset.tmdIdx = String(index);
+    let suppressClick = false;
+    if (index == null) {
+      const choose = () => {
+        if (!btn.isConnected || article?.matches('article') && this.findPrimaryStatusId(article) !== statusId) return;
+        this.showModal(null, [statusId, article, retweeterName, retweeterId]);
+      };
+      let timer;
+      const stop = () => clearTimeout(timer);
+      btn.oncontextmenu = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        stop();
+        choose();
+      };
+      btn.onpointerdown = e => {
+        stop();
+        suppressClick = false;
+        if (e.pointerType !== 'touch') return;
+        timer = setTimeout(() => { suppressClick = true; choose(); }, 520);
+      };
+      btn.onpointerup = btn.onpointercancel = btn.onpointerleave = stop;
+      btn.onkeydown = e => {
+        if (e.key === 'Enter' && e.shiftKey) {
+          e.preventDefault();
+          choose();
+        }
+      };
+    }
     btn.onclick = e => {
       e.preventDefault();
       e.stopPropagation();
+      if (suppressClick) { suppressClick = false; return; }
       if (article?.matches('article') && this.findPrimaryStatusId(article) !== statusId) {
         this.addButtonsToArticle(article);
         return;
@@ -156,32 +181,17 @@ export class UIManager {
     return true;
   }
 
-  bindHistoryItemActions(goBtn, delBtn, item, rowEl, onDeleted) {
-    const baseId = StorageManager.baseStatusId(item.id);
-    if (goBtn) {
-      goBtn.onclick = () => window.open(`https://x.com/i/status/${baseId}`, '_blank');
-    }
-    delBtn.onclick = async () => {
-      const msg = (this.lang.dialog && this.lang.dialog.del_confirm) || 'Delete this record?';
-      if (!confirm(msg)) return;
-      await this.app.storage.removeHistory(item.id);
-      if (rowEl && rowEl.parentNode) rowEl.remove();
-      this.refreshAllButtonsFromStorage();
-      onDeleted && onDeleted();
-    };
-  }
-
   setFabVisible(show) {
     if (this.historyBtn) this.historyBtn.classList.toggle('tmd-fab-hidden', !show);
   }
 
   closeModal(wrapper) {
-    this.refreshJobs = null;
-    for (const job of this.app.jobs.values()) job.row = null;
-    this._fabQuietUntil = Date.now() + 400;
+    this.panel = null;
+    for (const job of this.app.jobs.values()) job.render = null;
+    this._fabQuietUntil = Date.now() + 120;
     this.setFabVisible(true);
     if (wrapper?.open) wrapper.close?.();
-    this.historyBtn?.focus({ preventScroll: true });
+    (wrapper?.opener?.isConnected ? wrapper.opener : this.historyBtn)?.focus({ preventScroll: true });
     document.documentElement.style.overflow = this._prevOverflow;
     if (wrapper && wrapper.parentNode) wrapper.remove();
   }
@@ -301,10 +311,13 @@ export class UIManager {
       { val: 'en', txt: 'English' },
       { val: 'zh', txt: '简体中文' }
     ], this.app.storage.lang);
+    select.setAttribute('aria-label', this.lang.language);
     select.onchange = async () => {
       await this.app.storage.setSetting('tmd_lang', select.value);
       this.closeModal(wrapper);
       this.showModal(getView());
+      this.historyBtn.title = this.lang.panel.center;
+      this.historyBtn.setAttribute('aria-label', this.historyBtn.title);
     };
     return select;
   }
@@ -312,7 +325,8 @@ export class UIManager {
   renderHistoryUI() {
     this.historyBtn = document.createElement('button');
     this.historyBtn.type = 'button';
-    this.historyBtn.title = this.lang.history;
+    this.historyBtn.title = this.lang.panel.center;
+    this.historyBtn.setAttribute('aria-label', this.historyBtn.title);
     this.historyBtn.classList.add('tmd-history-btn');
     Utils.$el(this.historyBtn, 'span', 'tmd-fab-icon');
     document.body.appendChild(this.historyBtn);
@@ -325,221 +339,26 @@ export class UIManager {
     return Utils.formatDate(ts, 'YYYY/MM/DD hh:mm', true);
   }
 
-  showModal(startView = 'history') {
-    this.lang = this.getLang();
-    let currentView = startView;
-    const dialogLang = this.lang.dialog || {};
+  updateTasks() {
+    const total = this.app.jobs.size + this.app.failures.size;
+    if (total) this.historyBtn.dataset.count = total;
+    else delete this.historyBtn.dataset.count;
+    this.panel?.refresh();
+  }
 
-    this.historyBtn?.blur();
+  showModal(startView, choice) {
+    if (this.panel) return;
     this.setFabVisible(false);
     this._prevOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
-
-    const shell = this.createModalShell(dialogLang, () => currentView);
-    const { wrapper, titleEl, backBtn, settingsBtn, clearBtn, historyContainer, settingsContainer } = shell;
-
-    const updateView = () => {
-      if (currentView === 'history') {
-        this.renderHistoryView(historyContainer, titleEl, backBtn, settingsBtn, clearBtn, settingsContainer, updateView);
-      } else {
-        if (!settingsContainer.firstElementChild) this.bindFilenamePatternUI(settingsContainer, dialogLang, wrapper);
-        titleEl.textContent = dialogLang.title || 'Settings';
-        backBtn.style.display = 'flex';
-        settingsBtn.style.display = 'none';
-        clearBtn.style.display = 'none';
-        historyContainer.style.display = 'none';
-        settingsContainer.style.display = 'block';
-      }
-    };
-
-    this.refreshJobs = () => { if (currentView === 'history' && wrapper.isConnected) updateView(); };
-    clearBtn.onclick = async () => {
-      if (await this.confirmClearHistory()) updateView();
-    };
-
-    settingsBtn.onclick = () => { currentView = 'settings'; updateView(); };
-    backBtn.onclick = () => { currentView = 'history'; updateView(); };
-    updateView();
+    const panel = this.panel = new Panel(this);
+    if (choice) panel.picker(...choice);
+    else panel.show(startView || (this.app.jobs.size || this.app.failures.size ? 'tasks' : 'history'));
   }
 
-  createModalShell(dialogLang, getView) {
+  bindSettings(dialogLang, wrapper, { prefs: format, naming, appearance, advance }) {
     const isMobile = this.app.env.isMobile;
-    const wrapper = Utils.$el(document.body, 'dialog', 'tmd-modal-wrapper');
-    const close = () => this.closeModal(wrapper);
-    let backdropPressed = false;
-    wrapper.addEventListener('pointerdown', e => { backdropPressed = e.target === wrapper; });
-    wrapper.addEventListener('click', e => { if (backdropPressed && e.target === wrapper) close(); });
-    wrapper.addEventListener('cancel', e => { e.preventDefault(); close(); });
-    wrapper.setAttribute('aria-labelledby', 'tmd-panel-title');
-    if (typeof wrapper.showModal === 'function') wrapper.showModal();
-    else wrapper.setAttribute('open', '');
-
-    const dialog = Utils.$el(wrapper, 'div', 'tmd-modal-dialog');
-    Utils.$el(dialog, 'div', 'tmd-sheet-handle');
-
-    const header = Utils.$el(dialog, 'div', 'tmd-modal-header');
-    const headerLeft = Utils.$el(header, 'div', 'tmd-modal-header-left');
-    const backBtn = Utils.$el(headerLeft, 'button', 'tmd-icon-btn', null, icon_svg.back);
-    backBtn.type = 'button';
-    const titleEl = Utils.$el(headerLeft, 'h3', 'tmd-modal-title', '');
-    titleEl.id = 'tmd-panel-title';
-    backBtn.setAttribute('aria-label', this.lang.history);
-    const headerActions = Utils.$el(header, 'div', 'tmd-modal-actions');
-
-    if (!isMobile) {
-      headerActions.appendChild(this.createLangSelect(wrapper, getView));
-
-      const themeBtn = Utils.$el(headerActions, 'button', 'tmd-icon-btn', null, this.themeIcon(this.app.storage.theme));
-      themeBtn.type = 'button';
-      themeBtn.title = this.lang.toggle_theme || 'Theme';
-      themeBtn.onclick = async () => {
-        const order = { auto: 'light', light: 'dark', dark: 'auto' };
-        const newTheme = order[this.app.storage.theme] || 'auto';
-        await this.app.storage.setSetting('tmd_theme', newTheme);
-        this.applyChromeTheme();
-        themeBtn.innerHTML = this.themeIcon(newTheme);
-      };
-    }
-
-    const settingsBtn = Utils.$el(headerActions, 'button', 'tmd-icon-btn', null, icon_svg.settings);
-    settingsBtn.type = 'button';
-    settingsBtn.title = this.lang.settings || 'Settings';
-
-    const clearBtn = Utils.$el(headerActions, 'button', 'tmd-icon-btn danger', null, icon_svg.clear);
-    clearBtn.type = 'button';
-    clearBtn.title = dialogLang.clear_history || 'Clear History';
-
-    const closeBtn = Utils.$el(headerActions, 'button', 'tmd-icon-btn', null, icon_svg.close);
-    closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', dialogLang.close);
-    closeBtn.onclick = close;
-
-    const historyContainer = Utils.$el(dialog, 'div', 'tmd-modal-content');
-    const settingsContainer = Utils.$el(dialog, 'div', 'tmd-modal-settings');
-
-    this.bindSheetClose(dialog, close);
-    return { wrapper, titleEl, backBtn, settingsBtn, clearBtn, historyContainer, settingsContainer };
-  }
-
-  mountPagedList(historyContainer, items, listParent, renderItem) {
-    const moreBtn = Utils.$el(historyContainer, 'button', 'tmd-load-more', this.lang.load_more || 'Load more');
-    moreBtn.type = 'button';
-    let shown = 0;
-    const append = () => {
-      const next = Math.min(shown + Config.PAGE_SIZE, items.length);
-      const frag = document.createDocumentFragment();
-      for (let i = shown; i < next; i++) renderItem(frag, items[i]);
-      listParent.appendChild(frag);
-      shown = next;
-      moreBtn.style.display = shown < items.length ? 'block' : 'none';
-    };
-    moreBtn.onclick = append;
-    append();
-  }
-
-  createLazyThumb(parent, rawThumb) {
-    const url = Utils.expandThumb(rawThumb);
-    if (!url) return null;
-    const img = Utils.$el(parent, 'img', 'tmd-thumb');
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    img.src = url;
-    return img;
-  }
-
-  renderProgress(job) {
-    const { label, cancel } = job.row;
-    label.textContent = (job.converting ? this.lang.encoding + ' ' + job.progress + '%' : this.lang.inProgress)
-      + ' · ' + job.statusId + (job.index ? ' #' + job.index : '');
-    cancel.hidden = !job.converting;
-  }
-
-  renderHistoryView(historyContainer, titleEl, backBtn, settingsBtn, clearBtn, settingsContainer, updateView) {
-    const updateTitle = () => {
-      titleEl.textContent = `${this.lang.history || 'History'} (${this.app.storage.history.length})`;
-    };
-    updateTitle();
-    backBtn.style.display = 'none';
-    settingsBtn.style.display = 'flex';
-    clearBtn.style.display = 'flex';
-    historyContainer.style.display = 'block';
-    settingsContainer.style.display = 'none';
-    historyContainer.textContent = '';
-
-    for (const job of this.app.jobs.values()) {
-      const row = Utils.$el(historyContainer, 'div', 'tmd-options tmd-option-row');
-      const label = Utils.$el(row, 'span');
-      const cancel = Utils.$el(row, 'button', 'tmd-action-btn', this.lang.cancel);
-      cancel.onclick = () => { job.controller.abort(); cancel.disabled = true; };
-      job.row = { label, cancel };
-      this.renderProgress(job);
-    }
-    if (this.app.storage.history.length === 0) {
-      if (this.app.jobs.size) return;
-      Utils.$el(historyContainer, 'p', 'tmd-empty-text', this.lang.empty || 'Empty');
-      return;
-    }
-
-    const onDeleted = () => {
-      updateTitle();
-      if (this.app.storage.history.length === 0) updateView();
-    };
-
-    const tableLang = this.lang.table || {};
-    const items = [...this.app.storage.history].reverse();
-    const describe = item => (item.type || '-') + (item.submitted ? ' · ' + this.lang.started : '');
-
-    if (this.app.env.isMobile) {
-      const list = Utils.$el(historyContainer, 'div', 'tmd-card-list');
-      this.mountPagedList(historyContainer, items, list, (frag, item) => {
-        const card = Utils.$el(frag, 'div', 'tmd-card');
-        this.createLazyThumb(card, item.thumb);
-        const body = Utils.$el(card, 'div', 'tmd-card-body');
-        Utils.$el(body, 'div', 'tmd-card-user', item.user || '-');
-        Utils.$el(body, 'div', 'tmd-card-meta', `${describe(item)} · ${this.formatDt(item.time)}`);
-
-        const actions = Utils.$el(card, 'div', 'tmd-card-actions');
-        const delBtn = Utils.$el(actions, 'button', 'tmd-action-btn del', tableLang.del || 'Delete');
-        delBtn.type = 'button';
-        this.bindHistoryItemActions(null, delBtn, item, card, onDeleted);
-        card.addEventListener('click', e => {
-          if (e.target.closest('button')) return;
-          window.open(`https://x.com/i/status/${StorageManager.baseStatusId(item.id)}`, '_blank');
-        });
-      });
-    } else {
-      const tableWrap = Utils.$el(historyContainer, 'div', 'tmd-table-wrapper');
-      const table = Utils.$el(tableWrap, 'table', 'tmd-table');
-      const trHead = Utils.$el(Utils.$el(table, 'thead'), 'tr');
-      ['thumb', 'user', 'type', 'postTime', 'downTime', 'action'].forEach(k => {
-        Utils.$el(trHead, 'th', '', tableLang[k] || k);
-      });
-      const tbody = Utils.$el(table, 'tbody');
-      this.mountPagedList(historyContainer, items, tbody, (frag, item) => {
-        const tr = Utils.$el(frag, 'tr');
-        const tdThumb = Utils.$el(tr, 'td');
-        if (!this.createLazyThumb(tdThumb, item.thumb)) tdThumb.textContent = '-';
-        Utils.$el(tr, 'td', '', item.user || '-');
-        Utils.$el(tr, 'td', '', describe(item));
-        Utils.$el(tr, 'td', '', this.formatDt(item.postTime));
-        Utils.$el(tr, 'td', '', this.formatDt(item.time));
-        const tdAction = Utils.$el(tr, 'td');
-        const goBtn = Utils.$el(tdAction, 'button', 'tmd-action-btn', tableLang.go || 'Go');
-        const delBtn = Utils.$el(tdAction, 'button', 'tmd-action-btn del', tableLang.del || 'Delete');
-        this.bindHistoryItemActions(goBtn, delBtn, item, tr, onDeleted);
-      });
-    }
-  }
-
-  bindFilenamePatternUI(settingsContainer, dialogLang, wrapper) {
-    settingsContainer.textContent = '';
-    const isMobile = this.app.env.isMobile;
-    const group = title => {
-      Utils.$el(settingsContainer, 'h4', 'tmd-section', title);
-      return Utils.$el(settingsContainer, 'div', 'tmd-options');
-    };
-    const format = group(this.lang.formatGroup);
-    const behavior = group(this.lang.behaviorGroup);
+    const t = this.lang.panel;
     const storage = this.app.storage;
     const option = (parent, key, label, text, changed) => {
       const [field, , choices] = StorageManager.fields[key];
@@ -556,11 +375,12 @@ export class UIManager {
     const preview = () => updatePreview();
     option(format, 'photo_format', dialogLang.photo_format,
       v => v === 'original' ? dialogLang.original : v.toUpperCase(), preview);
+    option(format, 'video_quality', t.quality, v => t[v]);
     option(format, 'gif_format', dialogLang.gif_format, v => v.toUpperCase(), preview);
-    option(format, 'index_width', dialogLang.index_width,
+    option(naming, 'index_width', dialogLang.index_width,
       v => v ? '1'.padStart(v, '0') : dialogLang.no_padding, preview);
 
-    const top = Utils.$el(behavior, 'div', 'tmd-settings-top');
+    const top = Utils.$el(format, 'div', 'tmd-settings-top');
     for (const key of ['save_history', 'auto_bookmark']) {
       const label = Utils.$el(top, 'label', 'tmd-checkbox-label');
       const input = Utils.$el(label, 'input');
@@ -569,43 +389,65 @@ export class UIManager {
       Utils.$el(label, 'span', '', dialogLang[key]);
       input.onchange = () => storage.setSetting(key, input.checked);
     }
+    const langRow = Utils.$el(appearance, 'label', 'tmd-option-row');
+    Utils.$el(langRow, 'span', '', this.lang.language);
+    langRow.appendChild(this.createLangSelect(wrapper, () => 'settings', 'tmd-option-select'));
+    option(appearance, 'tmd_theme', this.lang.toggle_theme, v => this.lang['theme_' + v], () => this.applyChromeTheme());
     if (!isMobile) {
-      const label = Utils.$el(top, 'label', 'tmd-pattern-label tmd-shortcut-row', dialogLang.shortcut);
-      const shortcut = Utils.$el(label, 'input', 'tmd-textarea tmd-shortcut-input');
+      const label = Utils.$el(appearance, 'label', 'tmd-option-row');
+      Utils.$el(label, 'span', '', dialogLang.shortcut);
+      const enabled = Utils.$el(label, 'input');
+      enabled.type = 'checkbox';
+      enabled.checked = storage.shortcutEnabled;
+      const row = Utils.$el(appearance, 'label', 'tmd-option-row');
+      Utils.$el(row, 'span', '', t.key);
+      const shortcut = Utils.$el(row, 'input', 'tmd-shortcut-input');
       shortcut.maxLength = 1;
       shortcut.value = storage.shortcutKey;
+      row.hidden = !enabled.checked;
+      enabled.onchange = () => {
+        row.hidden = !enabled.checked;
+        storage.setSetting('shortcut_enabled', enabled.checked);
+      };
       shortcut.oninput = () => { shortcut.value = shortcut.value.toUpperCase(); };
-      shortcut.onchange = () => storage.setSetting('shortcut_key', shortcut.value || 'D');
+      shortcut.onchange = () => {
+        shortcut.value = shortcut.value.trim() || 'D';
+        storage.setSetting('shortcut_key', shortcut.value);
+      };
     }
-    option(behavior, 'history_limit', dialogLang.history_limit,
-      v => v ? String(v) : dialogLang.history_unlimited);
-    if (isMobile) {
-      const appearance = group(this.lang.toggle_theme + ' · ' + this.lang.language);
-      const row = Utils.$el(appearance, 'label', 'tmd-option-row');
-      Utils.$el(row, 'span', 'tmd-pattern-label', this.lang.language);
-      row.appendChild(this.createLangSelect(wrapper, () => 'settings', 'tmd-option-select'));
-      option(appearance, 'tmd_theme', this.lang.toggle_theme,
-        v => this.lang['theme_' + v], () => this.applyChromeTheme());
-    } else {
-      option(behavior, 'download_timeout', dialogLang.download_timeout,
-        v => dialogLang['timeout_' + v / 1000 + 's']);
-    }
+    option(advance, 'history_limit', dialogLang.history_limit, v => v ? String(v) : dialogLang.history_unlimited,
+      () => this.refreshAllButtonsFromStorage());
+    if (!isMobile) option(advance, 'download_timeout', dialogLang.download_timeout, v => dialogLang['timeout_' + v / 1000 + 's']);
 
-    const naming = group(this.lang === language.zh ? '文件命名' : 'File naming');
-    const patternHeader = Utils.$el(naming, 'div', 'tmd-pattern-header tmd-pattern-block');
+    const presets = [
+      [t.defaultName, Config.defaultFilename],
+      [t.byDate, '{date-time-local:YYYY-MM-DD}_{user-id}_{status-id}'],
+      [t.byAuthor, '@{user-id}_{status-id}_{index}'],
+      [t.originalName, '{file-name}']
+    ];
+    const presetRow = Utils.$el(naming, 'label', 'tmd-option-row');
+    Utils.$el(presetRow, 'span', '', t.presets);
+    const presetsBox = Utils.$el(presetRow, 'select', 'tmd-option-select');
+    presetsBox.name = 'presets';
+    for (const [text, value] of [...presets, [t.custom,'']]) presetsBox.add(new Option(text, value));
+    presetsBox.onchange = () => {
+      if (presetsBox.value) {
+        patternInput.value = presetsBox.value;
+        persistPattern();
+        updatePreview();
+      } else patternInput.focus();
+    };
+    const editor = Utils.$el(naming, 'div', 'tx-editor');
+    const patternHeader = Utils.$el(editor, 'div', 'tmd-pattern-header tmd-pattern-block');
     Utils.$el(patternHeader, 'label', 'tmd-pattern-label', dialogLang.pattern || 'File Pattern');
     const resetBtn = Utils.$el(patternHeader, 'button', 'tmd-btn-reset', dialogLang.reset || '(Reset)');
 
-    const patternInput = Utils.$el(naming, 'textarea', 'tmd-textarea');
+    const patternInput = Utils.$el(editor, 'textarea', 'tmd-textarea');
     patternInput.setAttribute('aria-label', dialogLang.pattern);
-    let tagContainer;
-    if (isMobile) {
-      const details = Utils.$el(naming, 'details', 'tmd-tag-details');
-      Utils.$el(details, 'summary', '', dialogLang.pattern_tags || 'Filename tags');
-      tagContainer = Utils.$el(details, 'div', 'tmd-tag-container');
-    } else {
-      tagContainer = Utils.$el(naming, 'div', 'tmd-tag-container');
-    }
+    const tagContainer = Utils.$el(editor, 'div', 'tmd-tag-container');
+    const details = Utils.$el(editor, 'details', 'tmd-tag-details');
+    Utils.$el(details, 'summary', '', t.moreTags);
+    const other = Utils.$el(details, 'div', 'tmd-tag-container');
 
     const tagsDict = dialogLang.tags || {};
     const persistPattern = () => {
@@ -616,7 +458,8 @@ export class UIManager {
     const debouncedPersist = Utils.debounce(persistPattern, 300);
 
     Object.keys(tagsDict).forEach(tagText => {
-      const tagBtn = Utils.$el(tagContainer, 'button', 'tmd-available-tag', tagsDict[tagText]);
+      const common = ['{user-id}', '{status-id}', '{date-time-local}', '{index}'].includes(tagText);
+      const tagBtn = Utils.$el(common ? tagContainer : other, 'button', 'tmd-available-tag', tagsDict[tagText]);
       tagBtn.onclick = () => {
         const start = patternInput.selectionStart || 0;
         const end = patternInput.selectionEnd || 0;
@@ -629,28 +472,28 @@ export class UIManager {
       };
     });
 
-    Utils.$el(naming, 'div', 'tmd-pattern-hint', dialogLang.pattern_hint || '');
-    Utils.$el(naming, 'div', 'tmd-pattern-label tmd-preview-label', dialogLang.preview || 'Preview:');
-    const previewBox = Utils.$el(naming, 'div', 'tmd-preview-box');
-    const previewError = Utils.$el(naming, 'div', 'tmd-preview-error', dialogLang.empty_pattern || 'Empty');
-    const doneBtn = Utils.$el(settingsContainer, 'button', 'tmd-btn-save', dialogLang.close || 'Close');
+    Utils.$el(details, 'div', 'tmd-pattern-hint', dialogLang.pattern_hint || '');
+    Utils.$el(editor, 'div', 'tmd-pattern-label tmd-preview-label', dialogLang.preview || 'Preview:');
+    const previewBox = Utils.$el(editor, 'div', 'tmd-preview-box');
+    const previewError = Utils.$el(editor, 'div', 'tmd-preview-error', dialogLang.empty_pattern || 'Empty');
+    previewBox.setAttribute('aria-live', 'polite');
 
     const updatePreview = () => {
       const val = patternInput.value.trim();
       if (!val) {
         previewError.style.display = 'block';
         previewBox.style.display = 'none';
-        doneBtn.disabled = true;
+        presetsBox.value = '';
         return;
       }
       previewError.style.display = 'none';
       previewBox.style.display = 'block';
-      doneBtn.disabled = false;
+      presetsBox.value = presets.some(([, value]) => val === value) ? val : '';
 
       const mockInfo = {
-        'status-id': '114514', 'user-name': '博麗神主', 'user-id': 'korindo',
-        'rt-user-name': '芙兰朵露', 'rt-user-id': 'Flandre',
-        'fav-count': '325', 'file-type': 'type', 'file-name': 'original_pic',
+        'status-id': '123456', 'user-name': 'Lin', 'user-id': 'lin',
+        'rt-user-name': 'Kai', 'rt-user-id': 'kai',
+        'fav-count': '325', 'file-type': 'photo', 'file-name': 'original_pic',
         'media-count': '7', 'index': storage.formatIndex(1)
       };
 
@@ -681,12 +524,6 @@ export class UIManager {
     patternInput.value = this.app.storage.filenamePattern || Config.defaultFilename;
     updatePreview();
 
-    doneBtn.onclick = () => {
-      debouncedPersist.cancel();
-      persistPattern();
-      Utils.showToast(this.lang.saved || 'Saved');
-      this.closeModal(wrapper);
-    };
   }
 
   extractStatusId(href) {

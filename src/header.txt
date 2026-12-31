@@ -2,7 +2,7 @@
 // @name         TXD-s-Twitter-or-X-s-Downloader
 // @name:zh-CN   TXD-是-推特-或-X-的-下载器
 // @namespace    https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader
-// @version      26.12.31.2
+// @version      26.12.31.3
 // @description  One-click download of images/videos from Twitter/X, with custom filenames, passive API cache, and history.
 // @description:zh-CN 一键下载 Twitter/X 图片和视频，支持被动接口缓存、自定义文件名与下载历史记录。
 // @author       ONO's'Not Organization
