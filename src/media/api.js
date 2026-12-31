@@ -56,9 +56,10 @@ export class TweetUnwrapper {
     if (mp4.length) {
       const lowest = quality === 'small' && media.type === 'video';
       const known = mp4.filter(v => v.bitrate > 0);
-      const selected = known.length ? known.reduce((a, b) =>
-        (lowest ? a.bitrate <= b.bitrate : a.bitrate >= b.bitrate) ? a : b) : mp4[0];
-      return { primary: selected.url, fallbacks: [], isVideo: true };
+      const ordered = known.sort((a, b) => lowest ? a.bitrate - b.bitrate : b.bitrate - a.bitrate);
+      const [primary, ...fallbacks] = new Set((ordered.length ? ordered : mp4).map(item => item.url));
+      const allowFallback = media.type === 'video' && quality === 'best';
+      return { primary, fallbacks: allowFallback ? fallbacks : [], isVideo: true };
     }
     const any = variants.find(n => n.url);
     if (any) return { primary: any.url, fallbacks: [], isVideo: true, maybeHls: /m3u8/i.test(any.url) };
@@ -182,6 +183,8 @@ export class QueryIdResolver {
     try {
       const origFetch = PAGE_WIN.fetch;
       if (typeof origFetch === 'function') {
+        // Our own detail response is harvested below, without cloning it in the page hook.
+        if (PAGE_WIN === window) this.directFetch = origFetch.bind(window);
         PAGE_WIN.fetch = function (input, init) {
           const url = typeof input === 'string' ? input : input?.url || input?.href;
           const headers = (init && init.headers) || (input && input.headers);
@@ -323,6 +326,7 @@ export class TwitterAPI {
   static DEFAULT_FEATURES_QS = JSON.stringify(Config.DEFAULT_FEATURES);
 
   static pending = new Map();
+  static retryAt = 0;
 
   static fetchTweetJson(id, storage) {
     if (!this.pending.has(id)) {
@@ -341,6 +345,7 @@ export class TwitterAPI {
       }
     }
 
+    if (Date.now() < this.retryAt) throw Object.assign(new Error('RATE_LIMIT'), { code: 'RATE_LIMIT' });
     const cookies = Utils.getCookie();
     const queryId = await QueryIdResolver.resolve(storage, forceRefresh);
     const bearer = QueryIdResolver.resolveBearer();
@@ -381,14 +386,15 @@ export class TwitterAPI {
       return null;
     };
 
-    const res = await Utils.fetchText(url, { headers, credentials: 'include' }, true);
+    const res = await Utils.fetchText(url, { headers, credentials: 'include' }, true, QueryIdResolver.directFetch);
     if (!res.ok) {
       if (!forceRefresh && (res.status === 400 || res.status === 404)) {
         const retried = await retryIfQueryIdChanged();
         if (retried) return retried;
       }
+      if (res.status === 429) this.retryAt = Date.now() + 60000;
       const err = new Error('API_ERROR');
-      err.code = 'API_ERROR';
+      err.code = res.status === 429 ? 'RATE_LIMIT' : 'API_ERROR';
       err.status = res.status;
       throw err;
     }

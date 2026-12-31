@@ -1,7 +1,9 @@
 export class AnimatedGif {
   // Return a local color table and one palette index per pixel.
   static indexFrame(rgba) {
-    const histogram = new Map();
+    // RGB555 gives 32,768 possible bins. Keep first-seen order for stable palette ties.
+    const histogram = new Array(32768);
+    const colors = [];
     const pixels = new Uint8Array(rgba.length / 4);
     const bins = new Uint16Array(pixels.length);
     for (let p = 0; p < pixels.length; p++) {
@@ -9,17 +11,17 @@ export class AnimatedGif {
       const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
       const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
       bins[p] = key;
-      let bin = histogram.get(key);
+      let bin = histogram[key];
       if (!bin) {
         bin = { key, rgb: [0, 0, 0], count: 0 };
-        histogram.set(key, bin);
+        histogram[key] = bin;
+        colors.push(bin);
       }
       bin.rgb[0] += r;
       bin.rgb[1] += g;
       bin.rgb[2] += b;
       bin.count++;
     }
-    const colors = [...histogram.values()];
     for (const color of colors) color.rgb = color.rgb.map(sum => sum / color.count);
     const palette = new Uint8Array(256 * 3);
     const lookup = new Uint8Array(32768);
@@ -57,7 +59,9 @@ export class AnimatedGif {
 
   static compress(pixels) {
     const clear = 256, end = 257;
-    const dictionary = new Map();
+    // Fewer than 4096 codes per GIF dictionary. Zero means an unused slot.
+    const keys = new Int32Array(8192);
+    const codes = new Uint16Array(8192);
     let next = 258, width = 9;
     const packed = new Uint8Array(pixels.length * 2 + 8);
     let length = 0, buffer = 0, bits = 0;
@@ -75,18 +79,21 @@ export class AnimatedGif {
     for (let i = 1; i < pixels.length; i++) {
       const symbol = pixels[i];
       const key = prefix * 256 + symbol;
-      const match = dictionary.get(key);
-      if (match !== undefined) {
+      let slot = Math.imul(key, 0x9e3779b1) >>> 19;
+      while (codes[slot] && keys[slot] !== key) slot = (slot + 1) & 8191;
+      const match = codes[slot];
+      if (match) {
         prefix = match;
         continue;
       }
       emit(prefix);
       if (next < 4096) {
-        dictionary.set(key, next++);
+        keys[slot] = key;
+        codes[slot] = next++;
         if (next > (1 << width) && width < 12) width++;
       } else {
         emit(clear);
-        dictionary.clear();
+        codes.fill(0);
         next = 258;
         width = 9;
       }
@@ -109,9 +116,11 @@ export class AnimatedGif {
     return blocks;
   }
 
-  static waitForVideo(video, event, update) {
+  static waitForVideo(video, event, update, signal) {
     return new Promise((resolve, reject) => {
+      const cancel = () => finish(new Error('Encoding stopped'));
       const finish = error => {
+        signal?.removeEventListener('abort', cancel);
         clearTimeout(timer);
         video.removeEventListener(event, ready);
         video.removeEventListener('error', failed);
@@ -121,6 +130,8 @@ export class AnimatedGif {
       const ready = () => finish();
       const failed = () => finish(new Error('GIF video decoding failed'));
       const timer = setTimeout(() => finish(new Error('GIF video decoding timed out')), 30000);
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
       video.addEventListener(event, ready);
       video.addEventListener('error', failed);
       try { update(); } catch (error) { finish(error); }
@@ -147,6 +158,7 @@ export class AnimatedGif {
         if (worker) {
           const data = ctx.getImageData(0, 0, w, h).data;
           try {
+            signal?.throwIfAborted();
             return await new Promise((resolve, reject) => {
               const abort = () => done(reject)(new Error('Encoding stopped'));
               const timer = setTimeout(abort, 20000);
@@ -178,7 +190,7 @@ export class AnimatedGif {
     try {
       video.preload = 'auto';
       video.muted = true;
-      await this.waitForVideo(video, 'loadeddata', () => { video.src = url; });
+      await this.waitForVideo(video, 'loadeddata', () => { video.src = url; }, signal);
       const { videoWidth: w, videoHeight: h, duration } = video;
       if (!w || !h || w > 65535 || h > 65535 || !Number.isFinite(duration) || duration <= 0)
         throw new Error('Invalid GIF source dimensions or duration');
@@ -196,7 +208,7 @@ export class AnimatedGif {
         const next = Math.floor(i * 100 / frames);
         if (percent !== next) onProgress?.(percent = next);
         const time = i * duration / frames;
-        if (i) await this.waitForVideo(video, 'seeked', () => { video.currentTime = time + duration / (2 * frames); });
+        if (i) await this.waitForVideo(video, 'seeked', () => { video.currentTime = time + duration / (2 * frames); }, signal);
         ctx.drawImage(video, 0, 0);
         const { palette, blocks } = await codec.frame(ctx, w, h, signal);
         const delay = Math.max(1, Math.round((i + 1) * duration * 100 / frames) - Math.round(time * 100));

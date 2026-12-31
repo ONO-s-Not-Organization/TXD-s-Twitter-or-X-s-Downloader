@@ -11,7 +11,7 @@ export class EnvDetect {
 export class StorageCompat {
   static PREFIX = 'tmd_ls_';
 
-  static async getVal(key, defaultValue) {
+  static async getVal(key, defaultValue, strict = false) {
     try {
       if (typeof GM !== 'undefined' && typeof GM.getValue === 'function') {
         return await GM.getValue(key, defaultValue);
@@ -21,17 +21,18 @@ export class StorageCompat {
         return v && typeof v.then === 'function' ? await v : v;
       }
     } catch (e) {
-      /* fall through */
+      if (strict) throw e;
     }
     try {
       const raw = localStorage.getItem(StorageCompat.PREFIX + key);
       return raw == null ? defaultValue : JSON.parse(raw);
     } catch (e) {
+      if (strict) throw e;
       return defaultValue;
     }
   }
 
-  static async setVal(key, value) {
+  static async setVal(key, value, strict = false) {
     try {
       if (typeof GM !== 'undefined' && typeof GM.setValue === 'function') {
         await GM.setValue(key, value);
@@ -43,12 +44,12 @@ export class StorageCompat {
         return;
       }
     } catch (e) {
-      /* fall through */
+      if (strict) throw e;
     }
     try {
       localStorage.setItem(StorageCompat.PREFIX + key, JSON.stringify(value));
     } catch (e) {
-      /* ignore quota */
+      if (strict) throw e;
     }
   }
 }

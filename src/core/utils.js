@@ -46,13 +46,13 @@ export class Utils {
   static formatDate(i, o, tz) {
     const d = new Date(i);
     if (Number.isNaN(d.getTime())) return '';
-    if (tz) d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    if (tz) d.setTime(d.getTime() - d.getTimezoneOffset() * 60000);
     const year = String(d.getUTCFullYear());
     const v = {
       YYYY: year, YY: year.slice(-2),
       MM: d.getUTCMonth() + 1, MMM: Config.MONTHS[d.getUTCMonth()], DD: d.getUTCDate(),
       hh: d.getUTCHours(), mm: d.getUTCMinutes(), ss: d.getUTCSeconds(),
-      h2: d.getUTCHours() % 12, ap: d.getUTCHours() < 12 ? 'AM' : 'PM'
+      h2: d.getUTCHours() % 12 || 12, ap: d.getUTCHours() < 12 ? 'AM' : 'PM'
     };
     return o.replace(Config.DATE_TOKEN_RE, n => ('0' + v[n]).slice(-n.length));
   }
@@ -89,9 +89,27 @@ export class Utils {
   }
 
   static buildFilename(pattern, info, { indexSuffix = '' } = {}) {
-    const extPart = '.{file-ext}';
-    return (pattern.replace(/\.?{file-ext}/, '') + indexSuffix + extPart)
-      .replace(Config.TAG_RE, (_, name) => info[name] != null ? info[name] : '');
+    const raw = pattern.replace(/\.?{file-ext}/g, '').replace(Config.TAG_RE, (_, key) =>
+      Object.hasOwn(info, key) ? info[key] ?? '' : '');
+    const base = Utils.sanitizeFilenamePart(raw).replace(/[\x00-\x1f]/g, '').trim().replace(/[. ]+$/, '');
+    const fallback = String(info['status-id'] || 'media');
+    let stem = base || fallback;
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem)) stem = '_' + stem;
+    const ext = '.' + info['file-ext'];
+    let tail = indexSuffix + ext;
+    const enc = new TextEncoder();
+    if (enc.encode(stem + tail).length > 240) {
+      tail = '_' + fallback + (info.index ? '-' + info.index : '') + ext;
+      let room = 240 - enc.encode(tail).length;
+      let prefix = '';
+      for (const char of stem) {
+        room -= enc.encode(char).length;
+        if (room < 0) break;
+        prefix += char;
+      }
+      stem = prefix.trimEnd();
+    }
+    return stem + tail;
   }
 
   static compactThumb(url) {
@@ -132,11 +150,11 @@ export class Utils {
     return Utils.buildFilename(out, { ...info, index }, { indexSuffix });
   }
 
-  static async fetchText(url, options = {}, json = false) {
+  static async fetchText(url, options = {}, json = false, request = fetch) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 18000);
     try {
-      const res = await fetch(url, { ...options, signal: controller.signal });
+      const res = await request(url, { ...options, signal: controller.signal });
       return { ok: res.ok, status: res.status, body: res.ok ? await (json ? res.json() : res.text()) : null };
     } finally { clearTimeout(timer); }
   }

@@ -168,7 +168,7 @@ export class Panel {
       let cursor = list.firstChild;
       for (const item of matched) {
         let row = rows.get(item.id);
-        if (!row || row.record !== item) {
+        if (!row || row.record.time !== item.time || row.record.submitted !== item.submitted) {
           if (row === cursor) cursor = cursor.nextSibling;
           row?.remove();
           row = this.historyRow(item);
@@ -213,6 +213,7 @@ export class Panel {
     const t = this.t;
     const dismiss = button(bar, 'tx-link', t.dismiss, null, () => {
       this.app.failures.clear();
+      this.app.partial.clear();
       this.ui.updateTasks();
     });
     const list = el(page, 'div', 'tx-list');
@@ -238,7 +239,6 @@ export class Panel {
           const value = job.converting ? job.progress : job.total ? Math.round(100 * job.done / job.total) : null;
           const count = job.total ? ' · ' + job.done + '/' + job.total : '';
           label.textContent = job.converting ? this.lang.encoding + ' ' + value + '%' : t[job.stage] + count;
-          cancel.hidden = !job.converting;
           cancel.disabled = !!job.controller?.signal.aborted;
           progress.setAttribute('aria-label', label.textContent);
           if (value !== null) progress.value = value;

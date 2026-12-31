@@ -14,6 +14,7 @@ export class UIManager {
     this.bookmarkedIds = new Set();
     this._fabQuietUntil = 0;
     this._prevOverflow = '';
+    this.watchedDialogs = new WeakSet();
   }
 
   injectCSS() {
@@ -122,13 +123,24 @@ export class UIManager {
     return btnDown;
   }
 
-  wireDownloadBtn(btn, { statusId, index = null, article = null, retweeterName = 'unknown', retweeterId = 'unknown' }) {
+  wireDownloadBtn(btn, { statusId, index = null, link = null, article = null, retweeterName = 'unknown', retweeterId = 'unknown' }) {
     btn.dataset.tmdBtnId = statusId;
     if (index != null) btn.dataset.tmdIdx = String(index);
+    // X can reuse the same element for a different post or media position.
+    const current = () => {
+      if (!btn.isConnected) return false;
+      if (link) {
+        if (!link.isConnected || !btn.parentElement?.contains(link)) return false;
+        if (this.extractStatusId(link.href) !== statusId) return false;
+        if (index != null) return link.parentElement === btn.parentElement && this.extractMediaIndex(link.href) === index;
+        return btn.parentElement.querySelector('a[href*="/status/"]') === link;
+      }
+      return !article?.matches('article') || this.findPrimaryStatusId(article) === statusId;
+    };
     let suppressClick = false;
     if (index == null) {
       const choose = () => {
-        if (!btn.isConnected || article?.matches('article') && this.findPrimaryStatusId(article) !== statusId) return;
+        if (!current()) return;
         this.showModal(null, [statusId, article, retweeterName, retweeterId]);
       };
       let timer;
@@ -157,20 +169,44 @@ export class UIManager {
       e.preventDefault();
       e.stopPropagation();
       if (suppressClick) { suppressClick = false; return; }
-      if (article?.matches('article') && this.findPrimaryStatusId(article) !== statusId) {
-        this.addButtonsToArticle(article);
+      if (!current()) {
+        const host = btn.parentElement;
+        btn.remove();
+        if (article?.matches('article')) this.addButtonsToArticle(article);
+        else if (article) this.addLightboxButtons(article);
+        else if (host) this.addButtonsToMediaList([host]);
         return;
       }
       this.app.handleDownloadClick(btn, statusId, index, retweeterName, retweeterId, article);
     };
   }
 
-  attachImgOverlay(parent, statusId, index, article, retweeterName, retweeterId) {
+  attachImgOverlay(link, article, retweeterName, retweeterId) {
+    const parent = link.parentElement;
+    const statusId = this.extractStatusId(link.href);
+    const index = this.extractMediaIndex(link.href);
+    if (!parent || !statusId || !index) return;
+    const old = parent.querySelector(':scope > .tmd-img');
+    if (old) {
+      if (old._tmdLink === link && old.dataset.tmdBtnId === statusId && old.dataset.tmdIdx === index) return;
+      if (old._tmdLink !== link && old._tmdLink?.parentElement === parent) return;
+      old.remove();
+    }
     parent.style.position = 'relative';
     const { css, title } = this.downloadBtnState(statusId, index);
     const btn = this.createMediaDownloadBtn('tmd-img', css, title);
     parent.appendChild(btn);
-    this.wireDownloadBtn(btn, { statusId, index, article, retweeterName, retweeterId });
+    btn._tmdLink = link;
+    this.wireDownloadBtn(btn, { statusId, index, link, article, retweeterName, retweeterId });
+  }
+
+  cleanOverlays(root) {
+    for (const btn of root.querySelectorAll('.tmd-img')) {
+      const link = btn._tmdLink;
+      if (!link || link.parentElement !== btn.parentElement ||
+          this.extractStatusId(link.href) !== btn.dataset.tmdBtnId ||
+          this.extractMediaIndex(link.href) !== btn.dataset.tmdIdx) btn.remove();
+    }
   }
 
   async confirmClearHistory() {
@@ -553,6 +589,7 @@ export class UIManager {
       article.querySelectorAll('.tmd-down').forEach(el => el.remove());
       delete article.dataset.tmdStatus;
     }
+    this.cleanOverlays(article);
     if (!statusId) return;
 
     let retweeterName = '';
@@ -591,11 +628,7 @@ export class UIManager {
     const imgs = article.querySelectorAll('a[href*="/photo/"], a[href*="/video/"]');
     if (imgs.length > 1) {
       imgs.forEach(img => {
-        const parent = img.parentNode;
-        if (!parent || parent.querySelector('.tmd-img')) return;
-        const index = this.extractMediaIndex(img.href);
-        if (!index) return;
-        this.attachImgOverlay(parent, statusId, index, article, retweeterName, retweeterId);
+        this.attachImgOverlay(img, article, retweeterName, retweeterId);
         article.dataset.tmdStatus = statusId;
       });
     }
@@ -619,15 +652,24 @@ export class UIManager {
     }
     root.querySelectorAll('[role="dialog"]').forEach(d => dialogs.add(d));
     dialogs.forEach(dialog => {
+      this.cleanOverlays(dialog);
+      if (!this.watchedDialogs.has(dialog)) {
+        this.watchedDialogs.add(dialog);
+        // Lightboxes may live outside the observed timeline root.
+        const observer = new MutationObserver(records => {
+          for (const { target } of records) {
+            if (!target.matches('a') || !target.parentElement) continue;
+            this.cleanOverlays(target.parentElement);
+            this.attachImgOverlay(target, dialog);
+          }
+        });
+        observer.observe(dialog, { attributes: true, attributeFilter: ['href'], subtree: true });
+      }
       dialog.querySelectorAll('article').forEach(a => this.addButtonsToArticle(a));
       const items = dialog.querySelectorAll(Config.MEDIA_TILE);
       if (items.length) this.addButtonsToMediaList(Array.from(items));
       dialog.querySelectorAll('a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]').forEach(a => {
-        if (!a.parentNode || a.parentNode.querySelector('.tmd-img')) return;
-        const statusId = this.extractStatusId(a.href);
-        const index = this.extractMediaIndex(a.href);
-        if (!statusId || !index) return;
-        this.attachImgOverlay(a.parentNode, statusId, index, dialog);
+        this.attachImgOverlay(a, dialog);
       });
     });
   }
@@ -638,14 +680,15 @@ export class UIManager {
       const link = li.querySelector('a[href*="/status/"]');
       const statusId = !li.closest('article') && !li.querySelector('article') && link
         ? this.extractStatusId(link.href) : null;
-      if (statusId && existing?.dataset.tmdBtnId === statusId && existing.onclick) return;
+      if (statusId && existing?.dataset.tmdBtnId === statusId && existing._tmdLink === link && existing.onclick) return;
       existing?.remove();
       if (!statusId) return;
 
       const { css, title } = this.downloadBtnState(statusId);
       const btnDown = this.createMediaDownloadBtn('tmd-media', css, title);
       li.appendChild(btnDown);
-      this.wireDownloadBtn(btnDown, { statusId });
+      btnDown._tmdLink = link;
+      this.wireDownloadBtn(btnDown, { statusId, link });
     });
   }
 }

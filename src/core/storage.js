@@ -15,7 +15,7 @@ export class StorageManager {
     auto_bookmark: ['autoBookmarkFlag', false],
     filename: ['filenamePattern', Config.defaultFilename, v => typeof v === 'string' && v.trim()],
     photo_format: ['photoFormat', 'original', this.PHOTO_FORMATS],
-    video_quality: ['videoQuality', 'best', ['best', 'small']],
+    video_quality: ['videoQuality', 'best', ['best', 'strict', 'small']],
     gif_format: ['gifFormat', 'gif', this.GIF_FORMATS],
     index_width: ['indexWidth', 0, this.INDEX_WIDTHS],
     shortcut_enabled: ['shortcutEnabled', true],
@@ -34,6 +34,8 @@ export class StorageManager {
     this.historyIds = new Set();
     this.pendingIds = new Set();
     for (const [field, initial] of Object.values(StorageManager.fields)) this[field] = initial;
+    this.edits = [];
+    this.serial = Promise.resolve();
     this._historyDirty = false;
   }
 
@@ -70,11 +72,43 @@ export class StorageManager {
     this._syncHistoryIds();
 
     // 页面隐藏或卸载时确保防抖中的历史记录及时落盘
-    const flush = () => this.flushHistory();
+    const flush = () => this.flushHistory(true);
     window.addEventListener('pagehide', flush);
+    window.addEventListener('storage', event => {
+      if (event.key === StorageCompat.PREFIX + 'download_history') this.readLatest();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flush();
+      else this.readLatest();
     });
+  }
+
+  applyLatest(items) {
+    const old = new Map(this.history.map(item => [item.id, item]));
+    let changed = this.history.length !== items.length;
+    const next = items.map((item, i) => {
+      const prev = old.get(item.id);
+      const keep = prev && prev.time === item.time && !!prev.submitted === !!item.submitted;
+      if (!keep || this.history[i] !== prev) changed = true;
+      return keep ? prev : item;
+    });
+    if (!changed) return;
+    this.history = next;
+    this._syncHistoryIds();
+    this.onHistoryChange?.();
+  }
+
+  async readLatest() {
+    const current = this.serial;
+    await current;
+    if (this._historyDirty || current !== this.serial) return;
+    try {
+      const data = await StorageCompat.getVal('download_history', [], true);
+      if (Array.isArray(data) && !this._historyDirty && this.serial === current) {
+        this.applyLatest(data.slice(-this.historyLimit)
+          .map(item => typeof item === 'string' ? { id: item, time: null } : item).filter(item => item?.id));
+      }
+    } catch { /* A failed refresh must not clear this tab's history. */ }
   }
 
   async setSetting(key, value) {
@@ -100,11 +134,59 @@ export class StorageManager {
     this._saveHistoryTimer = setTimeout(() => this.flushHistory(), 400);
   }
 
-  async flushHistory() {
-    if (!this._historyDirty) return;
+  async flushHistory(leaving = false) {
+    if (!this._historyDirty) return this.serial;
     this._historyDirty = false;
     clearTimeout(this._saveHistoryTimer);
-    await StorageCompat.setVal('download_history', this.history);
+    const edits = this.edits.splice(0);
+    const merge = raw => {
+      const current = new Map();
+      for (const item of Array.isArray(raw) ? raw : []) {
+        const value = typeof item === 'string' ? { id: item, time: null } : item;
+        if (value?.id) current.set(value.id, value);
+      }
+      for (const op of edits) {
+        if (op.clear) current.clear();
+        else if (op.remove) current.delete(op.remove);
+        else {
+          const prior = current.get(op.id);
+          if (prior && !prior.submitted) continue;
+          current.delete(op.id);
+          current.set(op.id, op);
+        }
+      }
+      return Array.from(current.values()).slice(-this.historyLimit);
+    };
+    // Page navigation cannot wait for an asynchronous lock. Flush the local fallback immediately.
+    if (leaving && typeof GM_setValue !== 'function' && (typeof GM === 'undefined' || typeof GM.setValue !== 'function')) {
+      const key = StorageCompat.PREFIX + 'download_history';
+      try {
+        const items = merge(JSON.parse(localStorage.getItem(key) || '[]'));
+        localStorage.setItem(key, JSON.stringify(items));
+        return;
+      } catch { /* fall through to the normal storage adapter */ }
+    }
+    const persist = async () => {
+      const items = merge(await StorageCompat.getVal('download_history', [], true));
+      await StorageCompat.setVal('download_history', items, true);
+      if (!this._historyDirty && this.serial === batch) this.applyLatest(items);
+    };
+    const batch = this.serial.then(async () => {
+      if (!globalThis.navigator?.locks) return persist();
+      try {
+        await navigator.locks.request('txd-history-v1', persist);
+      } catch (error) {
+        if (error.name !== 'SecurityError') throw error;
+        await persist();
+      }
+    }).catch(() => {
+      // Keep unsaved edits; do not report a failed write as a successful save.
+      this.edits.unshift(...edits);
+      this._historyDirty = true;
+      this.onHistoryError?.();
+    });
+    this.serial = batch;
+    return batch;
   }
 
   static historyKey(statusId, index = null) {
@@ -137,6 +219,7 @@ export class StorageManager {
       thumb: Utils.compactThumb(infoObj.thumb || '')
     };
     this.history.push(entry);
+    this.edits.push(entry);
     (entry.submitted ? this.pendingIds : this.historyIds).add(entry.id);
     this.trimHistory();
     this._scheduleHistorySave();
@@ -146,17 +229,17 @@ export class StorageManager {
     this.history = [];
     this.historyIds.clear();
     this.pendingIds.clear();
-    this._historyDirty = false;
-    clearTimeout(this._saveHistoryTimer);
-    await StorageCompat.setVal('download_history', []);
+    this.edits = [{ clear: true }];
+    this._historyDirty = true;
+    await this.flushHistory();
   }
 
   async removeHistory(id) {
     this.history = this.history.filter(item => item.id !== id);
     this.historyIds.delete(id);
     this.pendingIds.delete(id);
-    this._historyDirty = false;
-    clearTimeout(this._saveHistoryTimer);
-    await StorageCompat.setVal('download_history', this.history);
+    this.edits.push({ remove: id });
+    this._historyDirty = true;
+    await this.flushHistory();
   }
 }

@@ -17,9 +17,11 @@ export class Downloader {
     if (this.env.hasGMDownload) {
       const gmResult = await this.viaGM(task);
       if (gmResult.ok || gmResult.submitted) return gmResult;
+      if (Number(gmResult.error?.status) === 429) return { error: { code: 'RATE_LIMIT' } };
       // 移动端走 GM 后不再回退 blob/openUrl，防止 Via 等浏览器触发双下载
       if (this.env.isMobile) return gmResult;
     }
+    task.signal?.throwIfAborted();
     if (this.env.isMobile && isVideo) return { manual: true };
     return this.viaBlob(task);
   }
@@ -30,9 +32,16 @@ export class Downloader {
       let settled = false;
       let abortFn = null;
       let timer = 0;
+      const cancel = () => {
+        // Without an abort handle, the external manager may already be saving.
+        if (!abortFn) return finish(false, { submitted: true });
+        finish(false, { code: 'CANCELLED' });
+        try { abortFn(); } catch { /* already closed */ }
+      };
       const finish = (ok, err) => {
         if (settled) return;
         settled = true;
+        task.signal?.removeEventListener("abort", cancel);
         if (timer) clearTimeout(timer);
         resolve(ok ? { ok: true } : err?.submitted ? { submitted: true } : { ok: false, error: err });
       };
@@ -54,13 +63,16 @@ export class Downloader {
           handle.then(() => finish(true)).catch(e => finish(false, e));
         }
         if (settled) return;
+        if (task.signal?.aborted) return cancel();
+        task.signal?.addEventListener('abort', cancel, { once: true });
         if (isMobile) {
           // Via may not report a final save; keep the outcome provisional.
           timer = setTimeout(() => finish(false, { submitted: true }), 800);
           return;
         }
         timer = setTimeout(() => {
-          try { abortFn && abortFn(); } catch (e) { /* ignore */ }
+          if (!abortFn) return finish(false, { submitted: true });
+          try { abortFn(); } catch (e) { /* ignore */ }
           finish(false, { error: 'timeout', code: 'TIMEOUT' });
         }, this.timeout_ms);
       } catch (e) {
@@ -70,7 +82,10 @@ export class Downloader {
   }
 
   async viaBlob(task) {
+    task.signal?.throwIfAborted();
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    task.signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => controller.abort(), this.timeout_ms);
     try {
       let blob;
@@ -104,6 +119,7 @@ export class Downloader {
       } catch (error) {
         return { ok: false, error, conversionFailed: true };
       }
+      task.signal?.throwIfAborted();
       const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = objectUrl;
@@ -117,6 +133,7 @@ export class Downloader {
       }, 1500);
       return { submitted: true };
     } finally {
+      task.signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
     }
   }
@@ -132,16 +149,57 @@ export class DownloadQueue {
     this.downloader = downloader;
     this.pending = new Map();
     this.encoding = false;
+    this.cooldown = new Map();
   }
 
   add(task) {
+    if (task.signal?.aborted) return Promise.resolve({ error: 'CANCELLED' });
     const key = JSON.stringify([task.url, task.name]);
-    if (this.pending.has(key)) return this.pending.get(key);
-    const result = new Promise(resolve => this.tasks.push({ task, resolve }))
-      .finally(() => this.pending.delete(key));
-    this.pending.set(key, result);
+    let entry = this.pending.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const listeners = new Set();
+      const emit = (name, ...args) => {
+        for (const listener of listeners) listener[name]?.(...args);
+      };
+      entry = {
+        controller, listeners, task: { ...task, signal: controller.signal,
+          onStart: () => emit('onStart'), onProgress: value => emit('onProgress', value) }
+      };
+      entry.promise = new Promise(resolve => { entry.resolve = resolve; }).finally(() => {
+        if (this.pending.get(key) === entry) this.pending.delete(key);
+      });
+      this.pending.set(key, entry);
+      this.tasks.push(entry);
+    }
+    const listener = { onStart: task.onStart, onProgress: task.onProgress };
+    entry.listeners.add(listener);
+    const result = new Promise(resolve => {
+      const cancel = () => {
+        entry.listeners.delete(listener);
+        if (entry.listeners.size) return resolve({ error: 'CANCELLED' });
+        this.pending.delete(key);
+        entry.controller.abort();
+        const i = this.tasks.indexOf(entry);
+        if (i >= 0) {
+          this.tasks.splice(i, 1);
+          entry.resolve({ error: 'CANCELLED' });
+        }
+      };
+      task.signal?.addEventListener('abort', cancel, { once: true });
+      entry.promise.then(outcome => {
+        task.signal?.removeEventListener('abort', cancel);
+        entry.listeners.delete(listener);
+        resolve(outcome);
+      });
+    });
     this.pump();
     return result;
+  }
+
+  limited(host) {
+    this.cooldown.set(host, Date.now() + 60000);
+    return { error: 'RATE_LIMIT' };
   }
 
   pump() {
@@ -163,19 +221,35 @@ export class DownloadQueue {
     task.onStart?.();
     let error = 'ERROR';
     for (const url of task.urls || [task.url]) {
+      const host = new URL(url, 'https://x.com/').hostname;
       for (let attempt = 0; attempt < (this.isMobile ? 1 : 3); attempt++) {
         if (task.signal?.aborted) return { error: 'CANCELLED' };
+        if (this.cooldown.get(host) > Date.now()) return { error: 'RATE_LIMIT' };
         try {
           const result = await this.downloader.download({ ...task, url });
           if (result.ok || result.submitted) return result;
-          if (result.conversionFailed) return { error: task.signal?.aborted ? 'CANCELLED' : 'CONVERSION' };
+          if (task.signal?.aborted) return { error: 'CANCELLED' };
+          if (result.conversionFailed) return { error: 'CONVERSION' };
           if (result.manual) return { manual: url };
+          if (result.error?.code === 'RATE_LIMIT') return this.limited(host);
           error = result.error?.code || 'ERROR';
         } catch (e) {
-          if (/HTTP_4(00|03|04|10)/.test(e.message)) break;
+          if (task.signal?.aborted) return { error: 'CANCELLED' };
+          if (e.message === 'HTTP_429') return this.limited(host);
+          if (/HTTP_4(00|03|04|10)/.test(e.message || '')) break;
           error = e.name === 'AbortError' || e.message === 'TIMEOUT' ? 'TIMEOUT' : 'ERROR';
         }
-        if (attempt < 2 && !this.isMobile) await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
+        if (attempt < 2 && !this.isMobile) {
+          await new Promise(resolve => {
+            const finish = () => {
+              clearTimeout(timer);
+              task.signal?.removeEventListener('abort', finish);
+              resolve();
+            };
+            const timer = setTimeout(finish, 250 * (attempt + 1));
+            task.signal?.addEventListener('abort', finish, { once: true });
+          });
+        }
       }
     }
     return { error, manual: task.animatedGif || task.photoFormat ? null : task.url };

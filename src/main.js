@@ -15,7 +15,7 @@ export class TwitterMediaDownloaderApp {
     this.ui = new UIManager(this);
     this.failures = new Map();
     this.jobs = new Map();
-    this.partial = new WeakMap();
+    this.partial = new Map();
     this._pendingNodes = new Set();
     this._flushScheduled = false;
   }
@@ -29,6 +29,11 @@ export class TwitterMediaDownloaderApp {
       this.ui.lang = this.ui.getLang();
       this.ui.injectCSS();
       this.ui.renderHistoryUI();
+      this.storage.onHistoryChange = () => {
+        this.ui.refreshAllButtonsFromStorage();
+        this.ui.panel?.refresh();
+      };
+      this.storage.onHistoryError = () => Utils.showToast(this.ui.lang.errors.STORAGE);
       this.bindDesktopHotkeys();
       this.startObserver();
     };
@@ -111,6 +116,7 @@ export class TwitterMediaDownloaderApp {
       }
     };
 
+    // Observe only the post column once it appears, even on a document-start boot.
     let rootObserver = null;
     const attach = (root) => {
       if (rootObserver) rootObserver.disconnect();
@@ -136,16 +142,17 @@ export class TwitterMediaDownloaderApp {
     let root = this.findObserveRoot();
     attach(root);
 
-    // 仅在原观察根脱离文档时才重新查找 primaryColumn，避免每次 mutation 重复 querySelector
-    if (root !== document.body) {
+    // Keep watching portals; move off body when a late primary column appears.
+    {
       new MutationObserver(ms => {
-        if (!root || !root.isConnected) {
+        if (!root.isConnected || root === document.body) {
           const next = this.findObserveRoot();
           if (next && next !== root) {
             root = next;
             attach(root);
           }
         }
+        if (root === document.body) return;
         for (let i = 0; i < ms.length; i++) {
           const added = ms[i].addedNodes;
           for (let j = 0; j < added.length; j++) {
@@ -189,10 +196,10 @@ export class TwitterMediaDownloaderApp {
       if (!confirm(msg)) return;
     }
     const job = {
-      converting: false, statusId, index,
+      controller: new AbortController(), converting: false, statusId, index,
       stage: 'reading', done: 0, rtName: retweeterName, rtId: retweeterId
     };
-    job.previous = this.partial.get(btn) || new Map();
+    job.previous = this.partial.get(key) || new Map();
     this.failures.delete(key);
     this.jobs.set(key, job);
     this.ui.updateTasks();
@@ -215,6 +222,11 @@ export class TwitterMediaDownloaderApp {
   async downloadPost(job, btn, statusId, index, retweeterName, retweeterId, article) {
 
     const fail = (code, save = true) => {
+      if (code === 'CANCELLED') {
+        this.ui.setButtonStatus(btn, 'download', this.ui.lang.download);
+        Utils.showToast(this.ui.errorText(code));
+        return;
+      }
       if (save) this.rememberFailure(job, code);
       const msg = this.ui.errorText(code);
       this.ui.setButtonStatus(btn, 'failed', msg);
@@ -230,9 +242,18 @@ export class TwitterMediaDownloaderApp {
     let fromDomFallback = false;
 
     try {
-      tweet = await TwitterAPI.fetchTweetJson(statusId, this.storage);
+      // Cancel this subscriber without aborting a shared lookup for another file.
+      const signal = job.controller.signal;
+      tweet = await new Promise((resolve, reject) => {
+        const cancel = () => reject(signal.reason);
+        signal.addEventListener('abort', cancel, { once: true });
+        TwitterAPI.fetchTweetJson(statusId, this.storage)
+          .finally(() => signal.removeEventListener('abort', cancel)).then(resolve, reject);
+      });
+      if (job.controller.signal.aborted) return fail('CANCELLED', false);
       medias = TweetUnwrapper.getMedias(tweet);
     } catch (e) {
+      if (job.controller.signal.aborted) return fail('CANCELLED', false);
       // GraphQL 失败时，尝试纯图片 DOM 直取兜底
       medias = TwitterAPI.fallbackExtractPhotosFromDOM(article, statusId, index);
       if (!medias.length) {
@@ -297,15 +318,14 @@ export class TwitterMediaDownloaderApp {
         ...info, file, 'file-name': fileName, 'file-ext': animatedGif ? 'gif' : photoFormat || fileExt,
         'file-type': (media.type || 'photo').replace('animated_', '')
       }, position, medias.length > 1 || !!index || fromDomFallback, this.storage);
-      const identity = JSON.stringify([position, picked.primary, name]);
-      if (job.previous.has(identity)) return job.previous.get(identity);
-      const controller = animatedGif ? new AbortController() : null;
+      const identity = JSON.stringify([position, media.media_key || media.id_str || picked.primary.split('?')[0], name]);
+      if (job.previous.has(identity)) return { ...job.previous.get(identity), media, position, identity };
+      const controller = job.controller;
       const result = await this.queue.add({
         url: picked.primary, urls: [picked.primary, ...picked.fallbacks], name, animatedGif, photoFormat,
         isVideo: picked.isVideo, signal: controller?.signal,
         onStart: () => { job.stage = 'working'; job.render?.(); },
         onProgress: percent => {
-          job.controller = controller;
           job.converting = percent < 100;
           job.progress = percent;
           job.render?.();
@@ -314,7 +334,7 @@ export class TwitterMediaDownloaderApp {
           btn.setAttribute('aria-label', btn.title);
         }
       });
-      if (controller && job.controller === controller) {
+      if (animatedGif) {
         job.converting = false;
         delete btn.dataset.progress;
       }
@@ -348,15 +368,23 @@ export class TwitterMediaDownloaderApp {
       const single = !index && !fromDomFallback && results.length === 1;
       this.persistHistoryAfterDownload(statusId, single ? null : item.position, userDisplayName, [item.media], tweet, true);
     }
-    this.partial.delete(btn);
-    if (failed.length && failed.length < results.length) {
-      this.partial.set(btn, new Map(results.filter(r => r.ok || r.submitted).map(r => [r.identity, r])));
+    const key = StorageManager.historyKey(statusId, index);
+    this.partial.delete(key);
+    if (failed.some(item => item.error !== 'CANCELLED') && failed.length < results.length) {
+      this.partial.set(key, new Map(results.filter(r => r.ok || r.submitted)
+        .map(r => [r.identity, { ok: r.ok, submitted: r.submitted }])));
+      if (this.partial.size > 50) this.partial.delete(this.partial.keys().next().value);
+    }
+    if (index && !failed.length && this.partial.has(statusId)) {
+      this.partial.get(statusId).set(results[0].identity, { ok: results[0].ok, submitted: results[0].submitted });
+      if (![...this.failures.values()].some(f => f.statusId === statusId)) this.partial.delete(statusId);
     }
     const manual = failed.find(r => r.manual);
     if (failed.length) {
-      const reason = failed.length < results.length ? 'PARTIAL' : failed[0].error || 'ERROR';
+      const reason = failed.every(item => item.error === 'CANCELLED') ? 'CANCELLED'
+        : failed.length < results.length ? 'PARTIAL' : failed[0].error || 'ERROR';
       fail(reason, false);
-      if (this.partial.has(btn)) this.ui.setButtonStatus(btn, 'failed', this.ui.lang.retry);
+      if (this.partial.has(key)) this.ui.setButtonStatus(btn, 'failed', this.ui.lang.retry);
       if (manual) Utils.showToast(this.ui.errorText(reason), 10000, manual.manual, this.ui.lang.openLink);
       return;
     }
