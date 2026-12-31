@@ -1,6 +1,13 @@
 *.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.jsx text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
 *.css text eol=lf
 *.json text eol=lf
 *.txt text eol=lf
 *.md text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
 /TXD.user.js linguist-generated=true

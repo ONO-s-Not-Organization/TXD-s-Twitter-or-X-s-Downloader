@@ -1,7 +1,27 @@
+# Dependencies and generated reports
 node_modules/
-/.local/
-/.cache/
+.cache/
+coverage/
 /reports/
-/*.cmd
-*.tmp
 *.log
+
+# Local workflows and private settings
+.local/
+/*.cmd
+.env
+.env.*
+*.local.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Editors, scratch files and backups
+.idea/
+.vscode/
+*.tmp
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db

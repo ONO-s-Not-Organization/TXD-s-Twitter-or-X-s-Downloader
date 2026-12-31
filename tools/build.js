@@ -1,5 +1,5 @@
 import { build, transform } from 'esbuild';
-import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { Script } from 'node:vm';
@@ -78,12 +78,24 @@ export async function generate({ check = false } = {}) {
   return output.version;
 }
 
+function testFiles(dir) {
+  return readdirSync(resolve(root, dir), { withFileTypes: true }).flatMap(entry => {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') return [];
+    const path = dir + '/' + entry.name;
+    if (entry.isDirectory()) return testFiles(path);
+    return entry.isFile() && /\.(test|spec)\.[cm]?js$/i.test(entry.name) ? [path] : [];
+  });
+}
+
 export function test() {
-  execFileSync(process.execPath, ['--test', 'tests/userscript.test.js'], { cwd: root, stdio: 'inherit' });
+  const files = testFiles('tests').sort();
+  if (!files.length) throw Error('tests/ 下未找到测试文件');
+  execFileSync(process.execPath, ['--test', ...files], { cwd: root, stdio: 'inherit' });
 }
 
 if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const check = process.argv.includes('--check');
-  await generate({ check });
-  if (check) test();
+  const testOnly = process.argv.includes('--test');
+  if (!testOnly) await generate({ check });
+  if (check || testOnly) test();
 }

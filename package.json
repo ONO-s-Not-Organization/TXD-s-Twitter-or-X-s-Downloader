@@ -6,7 +6,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "node tools/build.js",
-    "test": "node --test tests/userscript.test.js",
+    "test": "node tools/build.js --test",
     "check": "node tools/build.js --check"
   },
   "devDependencies": { "esbuild": "0.28.2" }

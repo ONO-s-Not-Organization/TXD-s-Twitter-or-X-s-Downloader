@@ -13,6 +13,8 @@ TXD 由 **ONO's'Not Organization** 独立维护。普通用户只需安装 [TXD.
 | [tools/build.js](../tools/build.js) | 合并模块，压缩脚本与样式，校验安装文件 |
 | [tests/](../tests/) | 自动化测试 |
 
+新增功能模块放在对应的 `src/` 子目录，并从入口或已有模块导入。用户文档放在 `docs/`，配图放在 `docs/assets/`。将个人配置和临时草稿放在 `.local/`，不要让公开源码依赖这些文件。
+
 ## 本地构建
 
 使用 Node.js 20 或更新版本及 npm。在仓库目录运行：
@@ -23,7 +25,7 @@ npm run build
 npm run check
 ```
 
-构建时将 JS、CSS 和图标打包到单个脚本，浏览器无需加载外部依赖。`npm run check` 会验证构建产物与源码一致，并运行启动、命名、队列和历史测试。构建和测试均可在本地完成，无需 GitHub 账号。
+构建时将 JS、CSS 和图标打包到单个脚本，浏览器无需加载外部依赖。`npm run check` 会验证安装文件与源码一致并运行测试。新增测试放入 `tests/` 或其子目录，使用 `*.test.js` 或 `*.spec.js` 命名，也支持 `.mjs` 和 `.cjs`。只运行测试时使用 `npm test`。
 
 ## 提交改动
 
