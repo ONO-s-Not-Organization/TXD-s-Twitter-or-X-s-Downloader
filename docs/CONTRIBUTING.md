@@ -13,7 +13,7 @@ TXD 由 **ONO's'Not Organization** 独立维护。普通用户只需安装 [TXD.
 | [tools/build.js](../tools/build.js) | 合并模块，压缩脚本与样式，校验安装文件 |
 | [tests/](../tests/) | 自动化测试 |
 
-新增功能模块放在对应的 `src/` 子目录，并从入口或已有模块导入。用户文档放在 `docs/`，配图放在 `docs/assets/`。将个人配置和临时草稿放在 `.local/`，不要让公开源码依赖这些文件。
+新增功能模块放在对应的 `src/` 子目录，并从入口或已有模块导入。用户文档放在 `docs/`，配图放在 `docs/assets/`。仓库应当能独立构建，不依赖维护者的本机配置、缓存或发布工具。
 
 ## 本地构建
 
@@ -21,14 +21,17 @@ TXD 由 **ONO's'Not Organization** 独立维护。普通用户只需安装 [TXD.
 
 ```sh
 npm ci --ignore-scripts
-npm run build
 npm run check
 ```
 
 构建时将 JS、CSS 和图标打包到单个脚本，浏览器无需加载外部依赖。`npm run check` 会验证安装文件与源码一致并运行测试。新增测试放入 `tests/` 或其子目录，使用 `*.test.js` 或 `*.spec.js` 命名，也支持 `.mjs` 和 `.cjs`。只运行测试时使用 `npm test`。
+
+检查刚克隆的仓库时，先运行 `npm run check`，确认仓库内的安装文件与源码构建结果逐字节一致。修改源码后才需要运行 `npm run build` 重新生成安装文件。
 
 ## 提交改动
 
 1. 修改源文件，在仓库根目录运行 `npm run build` 和 `npm run check`。
 2. 涉及界面或下载行为时，在脚本管理器中安装刚生成的 `TXD.user.js`，检查桌面端与移动端的实际表现。
 3. 提交源码和对应的构建产物。请在拉取请求中说明要解决的问题、改动后的行为和验证方法。仅修改文档时，保持脚本版本和安装文件不变。
+
+[自动检查](../.github/workflows/check.yml)会在推送到 `main` 或向它提交拉取请求时执行相同的检查。它只有读取仓库内容的权限，不负责发布。

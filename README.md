@@ -2,7 +2,7 @@
 
 在 X 网页上下载图片、视频和动图。支持整帖保存、单项下载、自定义文件名和本地下载记录。
 
-**[安装 TXD][install]** · [备用安装地址][cdn] · [使用指南](docs/usage.md) · [反馈问题][issues]
+**[安装 TXD][install]** · [备用安装地址][cdn] · [使用指南](docs/usage.md) · [报告问题][bug] · [已有问题][issues]
 
 当前脚本版本：**26.12.31.2**
 
@@ -29,7 +29,7 @@
 
 ## 开发与维护
 
-由 **ONO's'Not Organization** 独立维护。开发从 [src/main.js](src/main.js) 开始；根目录的 [TXD.user.js](TXD.user.js) 是生成的安装文件。构建、测试和贡献步骤见[开发指南](docs/CONTRIBUTING.md)。
+由 **ONO's'Not Organization** 独立维护。阅读源码从 [src/main.js](src/main.js) 开始。根目录的 [TXD.user.js](TXD.user.js) 是脚本管理器直接安装和更新的文件，由源码构建生成。构建与测试步骤见[开发指南](docs/CONTRIBUTING.md)。
 
 ## 许可与致谢
 
@@ -40,5 +40,6 @@ TXD 基于 [ShanksSU/twitter-media-downloader][upstream] 开发。用户主页�
 [install]: https://raw.githubusercontent.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/main/TXD.user.js
 [cdn]: https://cdn.jsdelivr.net/gh/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader@main/TXD.user.js
 [issues]: https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/issues
+[bug]: https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/issues/new?template=bug_report.yml
 [upstream]: https://github.com/ShanksSU/twitter-media-downloader
 [upstream-version]: https://github.com/ShanksSU/twitter-media-downloader/commit/74f9b06de88c27c64d1763b8c80d1e175ba4eb82

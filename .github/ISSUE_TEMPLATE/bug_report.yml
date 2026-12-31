@@ -1,0 +1,37 @@
+name: 报告问题
+description: 下载、文件名、脚本按钮或设置出现异常
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先查看 [常见问题](https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader/blob/main/docs/usage.md#常见问题)。
+        这里的内容会公开。请勿提交 Cookie、授权头、完整网络日志或私人推文链接。
+  - type: input
+    id: version
+    attributes:
+      label: TXD 版本号
+      description: 请填写脚本管理器中实际安装的版本。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 系统、浏览器与脚本管理器
+      placeholder: 例如 Android 15，Via 7.6.1，内置用户脚本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现？
+      description: 说明所在页面、媒体类型、使用的按钮和相关设置。可附公开的示例链接。
+      placeholder: 打开用户主页的照片网格，点击一条多图推文上的下载按钮……
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果和实际结果
+      description: 如有报错，请附上提示文字。涉及下载时，请说明浏览器下载列表或文件夹里的实际结果。
+    validations:
+      required: true
