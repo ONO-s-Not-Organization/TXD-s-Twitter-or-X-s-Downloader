@@ -2,7 +2,7 @@
 // @name         TXD-s-Twitter-or-X-s-Downloader
 // @name:zh-CN   TXD-是-推特-或-X-的-下载器
 // @namespace    https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader
-// @version      26.12.21
+// @version      26.12.31
 // @description  One-click download of images/videos from Twitter/X, with custom filenames, passive API cache, and history.
 // @description:zh-CN 一键下载 Twitter/X 图片和视频，支持被动接口缓存、自定义文件名与下载历史记录。
 // @author       ONO's'Not Organization
@@ -34,7 +34,30 @@
 
 const PAGE_WIN = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
 
+/* Portions adapted from ShanksSU/twitter-media-downloader v0.4.2 (74f9b06).
+Copyright (c) 2026 ShanksSU
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. */
+
 class Config {
+    static MEDIA_TILE = 'li[role="listitem"], [id^="urt:photos:"] div[role="listitem"]';
+    static photoMime = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
     static AUTH_TOKEN = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
     static defaultFilename = '{user-name}_@{user-id}_{status-id}';
     static HISTORY_LIMIT = 500;
@@ -118,12 +141,14 @@ class Config {
                 HLS_NOT_SUPPORTED: 'HLS/m3u8 video is not supported yet',
                 ERROR: 'Download failed',
                 TIMEOUT: 'Download timed out',
+                CONVERSION: 'Conversion failed. Try original photos or MP4 for animations.',
                 PARTIAL: 'Some files failed to download'
             },
             dialog: {
                 title: 'Download Settings', close: 'Close', save_history: 'Remember download history',
                 auto_bookmark: 'Auto Bookmark on Download', clear_history: 'Clear All History',
                 clear_confirm: 'Clear all download history?', pattern: 'File Name Pattern', preview: 'Preview:',
+                photo_format: 'Photo format', original: 'Original', gif_format: 'Animated GIF', index_width: 'Index digits', no_padding: 'No padding',
                 empty_pattern: 'Pattern cannot be empty.', reset: '(Reset)', shortcut: 'Keyboard Shortcut:',
                 del_confirm: 'Delete this record?', pattern_tags: 'Filename tags',
                 history_limit: 'History limit:', download_timeout: 'Download timeout:',
@@ -158,12 +183,14 @@ class Config {
                 HLS_NOT_SUPPORTED: '暂不支持 HLS/m3u8 视频流',
                 ERROR: '下载失败',
                 TIMEOUT: '下载超时',
+                CONVERSION: '转码失败，请将图片改为保留原格式，或将动图改为 MP4。',
                 PARTIAL: '部分文件下载失败'
             },
             dialog: {
                 title: '下载设置', close: '关闭', save_history: '保存下载记录',
                 auto_bookmark: '下载时自动加入书签', clear_history: '清除全部记录',
                 clear_confirm: '确认要清除下载记录？', pattern: '文件名格式', preview: '预览:',
+                photo_format: '图片格式', original: '保留原格式', gif_format: '动图格式', index_width: '序号补零', no_padding: '不补零',
                 empty_pattern: '文件名格式不能为空。', reset: '(重置)', shortcut: '快捷键设定:',
                 del_confirm: '删除这条记录？', pattern_tags: '插入文件名标签',
                 history_limit: '历史保留:', download_timeout: '下载超时:',
@@ -247,6 +274,8 @@ class Config {
         .tmd-down:hover svg {color: var(--tmd-on, #1C1B1F);}
         .tmd-down:hover div:first-child:not(:last-child) {background-color: rgba(28, 27, 31, 0.08);}
         .tmd-down:active div:first-child:not(:last-child) {background-color: rgba(28, 27, 31, 0.12);}
+        [id^="urt:photos:"] div[role="listitem"] {position: relative;}
+        [id^="urt:photos:"] div[role="listitem"] > .tmd-media {top: 0; z-index: 1; cursor: pointer;}
         .tmd-down.tmd-media,
         .tmd-down.tmd-img {position: absolute; right: 0;}
         .tmd-down.tmd-media > div,
@@ -458,6 +487,34 @@ class StorageCompat {
 }
 
 class Utils {
+    static async convertPhoto(source, format) {
+        const mime = Config.photoMime[format];
+        const bytes = new Uint8Array(await source.slice(0, 12).arrayBuffer());
+        const header = String.fromCharCode(...bytes);
+        const sameFormat = (format === 'jpg' && header.startsWith('\xff\xd8\xff'))
+        || (format === 'png' && header.startsWith('\x89PNG\r\n\x1a\n'))
+        || (format === 'webp' && header.startsWith('RIFF') && header.slice(8) === 'WEBP');
+        if (sameFormat) return source.slice(0, source.size, mime);
+
+        const bitmap = await createImageBitmap(source);
+        const canvas = document.createElement('canvas');
+        try {
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            const ctx = canvas.getContext('2d');
+            if (format === 'jpg') {
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+            ctx.drawImage(bitmap, 0, 0);
+            const result = await new Promise(resolve => canvas.toBlob(resolve, mime, 0.92));
+            if (result?.type !== mime) throw new Error('Unable to encode ' + format.toUpperCase());
+            return result;
+        } finally {
+            bitmap.close();
+            canvas.width = canvas.height = 0;
+        }
+    }
     static getCookie() {
         const cookies = {};
         const raw = document.cookie || '';
@@ -592,6 +649,9 @@ class StorageManager {
         save_history: 'saveHistoryFlag',
         auto_bookmark: 'autoBookmarkFlag',
         filename: 'filenamePattern',
+        photo_format: 'photoFormat',
+        gif_format: 'gifFormat',
+        index_width: 'indexWidth',
         shortcut_key: 'shortcutKey',
         tmd_theme: 'theme',
         tmd_lang: 'lang',
@@ -603,6 +663,14 @@ class StorageManager {
         [Config.FEATURES_STORAGE_KEY]: 'features'
     };
 
+    static PHOTO_FORMATS = ['original', ...Object.keys(Config.photoMime)];
+    static GIF_FORMATS = ['gif', 'mp4'];
+    static INDEX_WIDTHS = [0, 2, 3, 4, 5, 6, 7, 8];
+
+    formatIndex(index) {
+        return String(index).padStart(this.indexWidth, '0');
+    }
+
     static HISTORY_LIMIT_OPTIONS = [100, 500, 1000, 0];
     static TIMEOUT_OPTIONS = [30000, 45000, 90000];
 
@@ -612,6 +680,9 @@ class StorageManager {
         this.saveHistoryFlag = true;
         this.autoBookmarkFlag = false;
         this.filenamePattern = Config.defaultFilename;
+        this.photoFormat = 'original';
+        this.gifFormat = 'gif';
+        this.indexWidth = 0;
         this.shortcutKey = 'D';
         this.theme = 'auto';
         this.lang = 'auto';
@@ -643,6 +714,7 @@ class StorageManager {
             saveHistoryFlag,
             autoBookmarkFlag,
             filenamePattern,
+            photoFormat, gifFormat, indexWidth,
             shortcutKey,
             theme,
             storedLang,
@@ -657,6 +729,9 @@ class StorageManager {
             StorageCompat.getVal('save_history', true),
             StorageCompat.getVal('auto_bookmark', false),
             StorageCompat.getVal('filename', Config.defaultFilename),
+            StorageCompat.getVal('photo_format', 'original'),
+            StorageCompat.getVal('gif_format', 'gif'),
+            StorageCompat.getVal('index_width', 0),
             StorageCompat.getVal('shortcut_key', 'D'),
             StorageCompat.getVal('tmd_theme', 'auto'),
             StorageCompat.getVal('tmd_lang', 'auto'),
@@ -675,6 +750,9 @@ class StorageManager {
         this.saveHistoryFlag = saveHistoryFlag;
         this.autoBookmarkFlag = autoBookmarkFlag;
         this.filenamePattern = filenamePattern || Config.defaultFilename;
+        this.photoFormat = StorageManager.PHOTO_FORMATS.includes(photoFormat) ? photoFormat : 'original';
+        this.gifFormat = StorageManager.GIF_FORMATS.includes(gifFormat) ? gifFormat : 'gif';
+        this.indexWidth = StorageManager.pickOption(indexWidth, StorageManager.INDEX_WIDTHS, 0);
         this.shortcutKey = shortcutKey || 'D';
         this.theme = (theme === 'light' || theme === 'dark' || theme === 'auto') ? theme : 'auto';
         this.lang = (storedLang === 'auto' || storedLang === 'en' || storedLang === 'zh') ? storedLang : 'auto';
@@ -697,7 +775,9 @@ class StorageManager {
         let next = value;
         if (key === 'history_limit') next = StorageManager.pickOption(value, StorageManager.HISTORY_LIMIT_OPTIONS, Config.HISTORY_LIMIT);
         else if (key === 'download_timeout') next = StorageManager.pickOption(value, StorageManager.TIMEOUT_OPTIONS, Config.DOWNLOAD_TIMEOUT_MS);
-
+        else if (key === 'index_width') next = StorageManager.pickOption(value, StorageManager.INDEX_WIDTHS, 0);
+        else if (key === 'photo_format' && !StorageManager.PHOTO_FORMATS.includes(value)) next = 'original';
+        else if (key === 'gif_format' && !StorageManager.GIF_FORMATS.includes(value)) next = 'gif';
         const field = StorageManager.SETTING_FIELDS[key];
         // 脏检查：值未变化时直接跳过异步磁盘 I/O
         if (field && this[field] === next) return;
@@ -1203,6 +1283,173 @@ class TwitterAPI {
     }
 }
 
+class AnimatedGif {
+    // Return a local color table and one palette index per pixel.
+    static indexFrame(rgba) {
+        const histogram = new Map();
+        const pixels = new Uint8Array(rgba.length / 4);
+        const bins = new Uint16Array(pixels.length);
+        for (let p = 0; p < pixels.length; p++) {
+            const i = p * 4;
+            const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+            const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+            bins[p] = key;
+            let bin = histogram.get(key);
+            if (!bin) {
+                bin = { key, rgb: [0, 0, 0], count: 0 };
+                histogram.set(key, bin);
+            }
+            bin.rgb[0] += r;
+            bin.rgb[1] += g;
+            bin.rgb[2] += b;
+            bin.count++;
+        }
+        const colors = [...histogram.values()];
+        for (const color of colors) color.rgb = color.rgb.map(sum => sum / color.count);
+        const palette = new Uint8Array(256 * 3);
+        const lookup = new Uint8Array(32768);
+        let entries = 0;
+        function partition(group, depth) {
+            if (group.length === 1 || depth === 8) {
+                const sums = [0, 0, 0];
+                let count = 0;
+                for (const color of group) {
+                    lookup[color.key] = entries;
+                    count += color.count;
+                    for (let c = 0; c < 3; c++) sums[c] += color.rgb[c] * color.count;
+                }
+                palette.set(sums.map(sum => Math.round(sum / count)), entries++ * 3);
+                return;
+            }
+            const low = [255, 255, 255], high = [0, 0, 0];
+            for (const { rgb } of group) {
+                for (let c = 0; c < 3; c++) {
+                    low[c] = Math.min(low[c], rgb[c]);
+                    high[c] = Math.max(high[c], rgb[c]);
+                }
+            }
+            const ranges = high.map((value, c) => value - low[c]);
+            const channel = ranges.indexOf(Math.max(...ranges));
+            group.sort((a, b) => a.rgb[channel] - b.rgb[channel]);
+            const mid = group.length >> 1;
+            partition(group.slice(0, mid), depth + 1);
+            partition(group.slice(mid), depth + 1);
+        }
+        partition(colors, 0);
+        for (let p = 0; p < pixels.length; p++) pixels[p] = lookup[bins[p]];
+        return { palette, pixels };
+    }
+
+    static compress(pixels) {
+        const clear = 256, end = 257;
+        const dictionary = new Map();
+        let next = 258, width = 9;
+        const packed = new Uint8Array(pixels.length * 2 + 8);
+        let length = 0, buffer = 0, bits = 0;
+        function emit(code) {
+            buffer |= code << bits;
+            bits += width;
+            while (bits >= 8) {
+                packed[length++] = buffer & 255;
+                buffer >>>= 8;
+                bits -= 8;
+            }
+        }
+        emit(clear);
+        let prefix = pixels[0];
+        for (let i = 1; i < pixels.length; i++) {
+            const symbol = pixels[i];
+            const key = prefix * 256 + symbol;
+            const match = dictionary.get(key);
+            if (match !== undefined) {
+                prefix = match;
+                continue;
+            }
+            emit(prefix);
+            if (next < 4096) {
+                dictionary.set(key, next++);
+                if (next > (1 << width) && width < 12) width++;
+            } else {
+                emit(clear);
+                dictionary.clear();
+                next = 258;
+                width = 9;
+            }
+            prefix = symbol;
+        }
+        emit(prefix);
+        if (next === (1 << width) && width < 12) width++;
+        emit(end);
+        if (bits) packed[length++] = buffer & 255;
+        // GIF image data uses length-prefixed blocks of up to 255 bytes.
+        const blocks = new Uint8Array(2 + length + Math.ceil(length / 255));
+        blocks[0] = 8;
+        let offset = 1;
+        for (let start = 0; start < length; start += 255) {
+            const chunk = packed.subarray(start, Math.min(start + 255, length));
+            blocks[offset++] = chunk.length;
+            blocks.set(chunk, offset);
+            offset += chunk.length;
+        }
+        return blocks;
+    }
+
+    static waitForVideo(video, event, update) {
+        return new Promise((resolve, reject) => {
+            const finish = error => {
+                clearTimeout(timer);
+                video.removeEventListener(event, ready);
+                video.removeEventListener('error', failed);
+                if (error) reject(error);
+                else resolve();
+            };
+            const ready = () => finish();
+            const failed = () => finish(new Error('GIF video decoding failed'));
+            const timer = setTimeout(() => finish(new Error('GIF video decoding timed out')), 30000);
+            video.addEventListener(event, ready);
+            video.addEventListener('error', failed);
+            try { update(); } catch (error) { finish(error); }
+        });
+    }
+
+    static async fromBlob(source) {
+        if (/^GIF8[79]a$/.test(await source.slice(0, 6).text())) return source.slice(0, source.size, 'image/gif');
+        const video = document.createElement('video');
+        const url = URL.createObjectURL(source);
+        try {
+            video.preload = 'auto';
+            video.muted = true;
+            await this.waitForVideo(video, 'loadeddata', () => { video.src = url; });
+            const { videoWidth: w, videoHeight: h, duration } = video;
+            if (!w || !h || w > 65535 || h > 65535 || !Number.isFinite(duration) || duration <= 0)
+                throw new Error('Invalid GIF source dimensions or duration');
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const size = [w & 255, w >> 8, h & 255, h >> 8];
+            const parts = ['GIF89a', Uint8Array.from([...size, 0x70, 0, 0, 0x21, 0xff, 11]),
+                           'NETSCAPE2.0', Uint8Array.of(3, 1, 0, 0, 0)];
+            const frames = Math.max(1, Math.round(duration * 15));
+            for (let i = 0; i < frames; i++) {
+                const time = i * duration / frames;
+                if (i) await this.waitForVideo(video, 'seeked', () => { video.currentTime = time + duration / (2 * frames); });
+                ctx.drawImage(video, 0, 0);
+                const { palette, pixels } = this.indexFrame(ctx.getImageData(0, 0, w, h).data);
+                const delay = Math.max(1, Math.round((i + 1) * duration * 100 / frames) - Math.round(time * 100));
+                parts.push(Uint8Array.from([0x21, 0xf9, 4, 4, delay & 255, delay >> 8, 0, 0,
+                                            0x2c, 0, 0, 0, 0, ...size, 0x87]), palette, this.compress(pixels));
+            }
+            parts.push(Uint8Array.of(0x3b));
+            return new Blob(parts, { type: 'image/gif' });
+        } finally {
+            video.removeAttribute('src');
+            video.load();
+            URL.revokeObjectURL(url);
+        }
+    }
+}
+
 class Downloader {
     constructor(env, storage) {
         this.env = env;
@@ -1213,6 +1460,8 @@ class Downloader {
     async download(task) {
         this.timeout_ms = (this.storage && this.storage.downloadTimeoutMs) || Config.DOWNLOAD_TIMEOUT_MS;
         const isVideo = !!task.isVideo || /\.(mp4|m3u8)(\?|$)/i.test(task.url || '');
+        // Only save a converted file after its bytes match the requested format.
+        if (task.animatedGif || task.photoFormat) return this.viaBlob(task);
         if (this.env.hasGMDownload) {
             const gmResult = await this.viaGM(task);
             if (gmResult.ok) return gmResult;
@@ -1301,6 +1550,13 @@ class Downloader {
                 if (!res.ok) throw new Error('HTTP_' + res.status);
                 blob = await res.blob();
             }
+            clearTimeout(timer);
+            try {
+                if (task.animatedGif) blob = await AnimatedGif.fromBlob(blob);
+                else if (task.photoFormat) blob = await Utils.convertPhoto(blob, task.photoFormat);
+            } catch (error) {
+                return { ok: false, error, conversionFailed: true };
+            }
             const objectUrl = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = objectUrl;
@@ -1366,6 +1622,11 @@ class DownloadQueue {
                     const result = await this.downloader.download(task);
                     if (result && result.ok) {
                         try { task.onload && task.onload(); } catch (e) { /* ignore */ }
+                        return;
+                    }
+                    if (result?.conversionFailed) {
+                        console.warn('[TXD] Conversion failed', result.error);
+                        task.onerror?.({ code: 'CONVERSION', cause: result.error });
                         return;
                     }
                     lastError = result && result.error;
@@ -1940,6 +2201,23 @@ class UIManager {
         }
 
         const extra = Utils.$el(settingsContainer, 'div', 'tmd-extra-options');
+        const storage = this.app.storage;
+        const addFormat = (key, options, label) => {
+            const row = Utils.$el(extra, 'label', 'tmd-option-row');
+            Utils.$el(row, 'span', 'tmd-pattern-label', dialogLang[key]);
+            const select = Utils.$el(row, 'select', 'tmd-option-select');
+            select.name = key;
+            this.fillSelect(select, options.map(val => ({ val, txt: label(val) })), storage[StorageManager.SETTING_FIELDS[key]]);
+            select.onchange = () => {
+                storage.setSetting(key, select.value);
+                updatePreview();
+            };
+        };
+        addFormat('photo_format', StorageManager.PHOTO_FORMATS, v => v === 'original' ? dialogLang.original : v.toUpperCase());
+        addFormat('gif_format', StorageManager.GIF_FORMATS, v => v.toUpperCase());
+        addFormat('index_width', StorageManager.INDEX_WIDTHS, v => v ? String(1).padStart(v, '0') : dialogLang.no_padding);
+
+
         const historyRow = Utils.$el(extra, 'div', 'tmd-option-row');
         Utils.$el(historyRow, 'label', 'tmd-pattern-label', dialogLang.history_limit || 'History limit:');
         const historySelect = Utils.$el(historyRow, 'select', 'tmd-option-select');
@@ -2025,15 +2303,17 @@ class UIManager {
                 'status-id': '114514', 'user-name': '博麗神主', 'user-id': 'korindo',
                 'rt-user-name': '芙兰朵露', 'rt-user-id': 'Flandre',
                 'fav-count': '325', 'file-type': 'type', 'file-name': 'original_pic',
-                'media-count': '7', 'index': '1'
+                'media-count': '7', 'index': storage.formatIndex(1)
             };
 
-            const { out, datetime, textLength } = Utils.resolvePatternMeta(val);
+            const { out, datetime, textLength, usedTags } = Utils.resolvePatternMeta(val);
             mockInfo['date-time'] = Utils.formatDate(Date.now(), datetime);
             mockInfo['date-time-local'] = Utils.formatDate(Date.now(), datetime, true);
             mockInfo['full-text'] = 'Full Text'.substring(0, textLength);
 
-            previewBox.textContent = Utils.buildFilename(out, mockInfo, { literalExt: 'jpg' });
+            const literalExt = storage.photoFormat === 'original' ? 'jpg' : storage.photoFormat;
+            const indexSuffix = usedTags.has('index') || usedTags.has('file-name') ? '' : '-' + mockInfo.index;
+            previewBox.textContent = Utils.buildFilename(out, mockInfo, { literalExt, indexSuffix });
         };
 
         resetBtn.onclick = () => {
@@ -2166,7 +2446,7 @@ class UIManager {
         root.querySelectorAll('[role="dialog"]').forEach(d => dialogs.add(d));
         dialogs.forEach(dialog => {
             dialog.querySelectorAll('article').forEach(a => this.addButtonsToArticle(a));
-            const items = dialog.querySelectorAll('li[role="listitem"]');
+            const items = dialog.querySelectorAll(Config.MEDIA_TILE);
             if (items.length) this.addButtonsToMediaList(Array.from(items));
             dialog.querySelectorAll('a[href*="/status/"][href*="/photo/"], a[href*="/status/"][href*="/video/"]').forEach(a => {
                 if (!a.parentNode || a.parentNode.querySelector('.tmd-img')) return;
@@ -2180,23 +2460,18 @@ class UIManager {
 
     addButtonsToMediaList(listitems) {
         listitems.forEach(li => {
-            if (!li) return;
-            const statusLink = li.querySelector('a[href*="/status/"]');
-            if (!statusLink || !statusLink.href) return;
-
-            const statusId = this.extractStatusId(statusLink.href);
+            const existing = li.querySelector(':scope > .tmd-media');
+            const link = li.querySelector('a[href*="/status/"]');
+            const statusId = !li.closest('article') && !li.querySelector('article') && link
+                ? this.extractStatusId(link.href) : null;
+            if (statusId && existing?.dataset.tmdBtnId === statusId && existing.onclick) return;
+            existing?.remove();
             if (!statusId) return;
-
-            if (li.dataset.tmdStatus === statusId && li.querySelector('.tmd-down')) return;
-            if (li.dataset.tmdStatus && li.dataset.tmdStatus !== statusId) {
-                li.querySelectorAll('.tmd-down').forEach(el => el.remove());
-            }
 
             const { css, title } = this.downloadBtnState(statusId);
             const btnDown = this.createMediaDownloadBtn('tmd-media', css, title);
             li.appendChild(btnDown);
             this.wireDownloadBtn(btnDown, { statusId });
-            li.dataset.tmdStatus = statusId;
         });
     }
 }
@@ -2287,13 +2562,9 @@ class TwitterMediaDownloaderApp {
                 node.querySelectorAll('article:not([data-tmd-status])').forEach(a => this.ui.addButtonsToArticle(a));
             }
 
-            let listitems = null;
-            if (node.tagName === 'LI' && node.getAttribute('role') === 'listitem') {
-                listitems = [node];
-            } else if (node.tagName === 'DIV' && node.querySelectorAll) {
-                listitems = node.querySelectorAll('li[role="listitem"]');
-            }
-            if (listitems && listitems.length) this.ui.addButtonsToMediaList(Array.from(listitems));
+            const tile = node.closest(Config.MEDIA_TILE);
+            if (tile) this.ui.addButtonsToMediaList([tile]);
+            this.ui.addButtonsToMediaList(node.querySelectorAll(Config.MEDIA_TILE));
             if (this.ui.isDialogish(node)) this.ui.addLightboxButtons(node);
         };
 
@@ -2318,11 +2589,19 @@ class TwitterMediaDownloaderApp {
             if (rootObserver) rootObserver.disconnect();
             rootObserver = new MutationObserver(ms => {
                 for (let i = 0; i < ms.length; i++) {
+                    const record = ms[i];
+                    const tile = record.target.closest?.(Config.MEDIA_TILE);
+                    if (tile) schedule(tile);
+                    if (record.type === 'attributes' && record.attributeName === 'id'
+                        && record.target.id.startsWith('urt:photos:')) schedule(record.target);
                     const added = ms[i].addedNodes;
                     for (let j = 0; j < added.length; j++) schedule(added[j]);
                 }
             });
-            rootObserver.observe(root, { childList: true, subtree: true });
+            rootObserver.observe(root, {
+                childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'role', 'id']
+            });
+            this.ui.addButtonsToMediaList(root.querySelectorAll(Config.MEDIA_TILE));
             root.querySelectorAll && root.querySelectorAll('article:not([data-tmd-status])').forEach(a => this.ui.addButtonsToArticle(a));
         };
 
@@ -2433,6 +2712,7 @@ class TwitterMediaDownloaderApp {
         let successCount = 0;
         let failCount = 0;
         let hlsCount = 0;
+        let conversionFailed = false;
         const total = medias.length;
         const toastMsg = this.ui.lang.toast_open_url;
         const isMobile = this.env.isMobile;
@@ -2448,6 +2728,7 @@ class TwitterMediaDownloaderApp {
                 return;
             }
             if (hlsCount === total) fail('HLS_NOT_SUPPORTED');
+            else if (conversionFailed) fail('CONVERSION');
             else fail((!isMobile && successCount > 0) ? 'PARTIAL' : 'ERROR');
         };
 
@@ -2464,13 +2745,16 @@ class TwitterMediaDownloaderApp {
             const fallbackExt = media.type === 'photo' ? 'jpg' : 'mp4';
             const { file, fileName, fileExt } = Utils.splitFileAndExt(mediaUrl, fallbackExt);
             const fileType = (media.type || 'photo').replace('animated_', '');
-            const mediaIndex = index ? index : (i + 1);
+            const mediaIndex = this.storage.formatIndex(index || i + 1);
+            const animatedGif = media.type === 'animated_gif' && this.storage.gifFormat === 'gif';
+            const photoFormat = media.type === 'photo' && this.storage.photoFormat !== 'original'
+                ? this.storage.photoFormat : null;
 
             const fileInfo = {
                 ...info,
                 file,
                 'file-name': fileName,
-                'file-ext': fileExt,
+                'file-ext': animatedGif ? 'gif' : (photoFormat || fileExt),
                 'file-type': fileType,
                 index: mediaIndex
             };
@@ -2481,12 +2765,17 @@ class TwitterMediaDownloaderApp {
 
             this.queue.add({
                 url: tryUrls[0],
+                animatedGif, photoFormat,
                 urls: tryUrls,
                 name: outName,
                 isVideo: !!picked.isVideo || fileType === 'video' || fileType === 'gif',
                 toastMsg,
                 onload: () => { successCount++; checkDone(); },
-                onerror: () => { failCount++; checkDone(); }
+                onerror: error => {
+                    if (error?.code === 'CONVERSION') conversionFailed = true;
+                    failCount++;
+                    checkDone();
+                }
             });
         });
     }
