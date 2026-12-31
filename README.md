@@ -29,7 +29,7 @@
 
 ## 开发与维护
 
-由 **ONO's'Not Organization** 独立维护。开发从 [src/main.js](src/main.js) 开始；根目录的 [TXD.user.js](TXD.user.js) 是生成的安装文件。构建、测试和发布步骤见[开发指南](docs/CONTRIBUTING.md)。
+由 **ONO's'Not Organization** 独立维护。开发从 [src/main.js](src/main.js) 开始；根目录的 [TXD.user.js](TXD.user.js) 是生成的安装文件。构建、测试和贡献步骤见[开发指南](docs/CONTRIBUTING.md)。
 
 ## 许可与致谢
 

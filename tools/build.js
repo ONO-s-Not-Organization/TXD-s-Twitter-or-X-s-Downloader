@@ -44,14 +44,12 @@ const inlineStyle = {
   }
 };
 
-export async function compile(version) {
+export async function compile() {
   const header = read('src/header.txt').replaceAll('\r\n', '\n').trimEnd();
-  const doc = read('README.md');
-  const current = versionOf(header);
-  const documented = versionOf(doc, docRE);
-  if (current !== documented && !version) throw Error('README 版本和 src/header.txt 不一致');
-  version ??= current;
-  const meta = header.replace(versionRE, (_, prefix) => prefix + version);
+  const version = versionOf(header);
+  if (versionOf(read('README.md'), docRE) !== version) {
+    throw Error('README 版本和 src/header.txt 不一致');
+  }
   const result = await build({
     absWorkingDir: root, entryPoints: ['src/main.js'], bundle: true, write: false,
     minify: true, target, format: 'iife', charset: 'utf8', legalComments: 'none',
@@ -60,32 +58,28 @@ export async function compile(version) {
     plugins: [inlineStyle], logLevel: 'silent'
   });
   if (result.warnings.length) throw Error(result.warnings.map(w => w.text).join('; '));
-  const code = meta + '\n\n' + result.outputFiles[0].text;
+  const code = header + '\n\n' + result.outputFiles[0].text;
   if (!code.startsWith('// ==UserScript==\n') || !code.includes('// ==/UserScript==\n') ||
       versionOf(code) !== version || !code.includes('Copyright (c) 2026 ShanksSU')) {
     throw Error('用户脚本元数据或许可校验失败');
   }
   new Script(code, { filename: scriptName });
-  return { version, code, meta: meta + '\n', doc: doc.replace(docRE, (_, prefix) => prefix + version) };
+  return { version, code };
 }
 
-export async function generate({ version, check = false } = {}) {
-  const output = await compile(version);
+export async function generate({ check = false } = {}) {
+  const output = await compile();
   if (check) {
     if (read(scriptName) !== output.code) throw Error('发布产物与源码不一致，请运行 npm run build');
   } else {
     writeChanged(scriptName, output.code);
-    if (version) {
-      writeChanged('src/header.txt', output.meta);
-      writeChanged('README.md', output.doc);
-    }
   }
   console.log('TXD ' + output.version + ' · ' + Buffer.byteLength(output.code) + ' bytes');
   return output.version;
 }
 
 export function test() {
-  execFileSync(process.execPath, ['--test', 'tests/release.test.js'], { cwd: root, stdio: 'inherit' });
+  execFileSync(process.execPath, ['--test', 'tests/userscript.test.js'], { cwd: root, stdio: 'inherit' });
 }
 
 if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

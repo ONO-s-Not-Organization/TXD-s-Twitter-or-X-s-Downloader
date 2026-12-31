@@ -1,9 +1,7 @@
 node_modules/
+/.local/
 /.cache/
 /reports/
+/*.cmd
 *.tmp
 *.log
-
-# Optional local shortcuts to the tracked Windows launchers.
-/一键推送GitHub.cmd
-/一键检查上游更新.cmd

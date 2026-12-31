@@ -6,10 +6,8 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "node tools/build.js",
-    "test": "node --test tests/release.test.js",
-    "check": "node tools/build.js --check",
-    "upstream": "node tools/upstream.js",
-    "release": "node tools/release.js"
+    "test": "node --test tests/userscript.test.js",
+    "check": "node tools/build.js --check"
   },
   "devDependencies": { "esbuild": "0.28.2" }
 }

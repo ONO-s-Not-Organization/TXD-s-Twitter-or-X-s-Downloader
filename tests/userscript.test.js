@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { compile, read, scriptName, versionOf } from '../tools/build.js';
-import { nextVersion } from '../tools/release.js';
 import { StorageManager } from '../src/core/storage.js';
 import { Utils } from '../src/core/utils.js';
 import { DownloadQueue } from '../src/media/download.js';
@@ -28,15 +27,6 @@ test('发布文件与源码一致，安装头和许可完整，可在页面初�
   }, { timeout: 3000 });
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(events.includes('DOMContentLoaded'));
-});
-
-test('同日多次发布、跨年、系统日期回退', () => {
-  const day = new Date(2026, 11, 31);
-  assert.equal(nextVersion('26.12.30.8', day), '26.12.31');
-  assert.equal(nextVersion('26.12.31', day), '26.12.31.2');
-  assert.equal(nextVersion('26.12.31.9', day), '26.12.31.10');
-  assert.equal(nextVersion('26.12.31.2', new Date(2027, 0, 1)), '27.01.01');
-  assert.throws(() => nextVersion('27.01.01', day));
 });
 
 test('原图地址、后缀、显式与隐式序号', () => {

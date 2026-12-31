@@ -1,7 +1,6 @@
 *.js text eol=lf
 *.css text eol=lf
 *.json text eol=lf
-*.cmd text eol=crlf
 *.txt text eol=lf
 *.md text eol=lf
 /TXD.user.js linguist-generated=true
