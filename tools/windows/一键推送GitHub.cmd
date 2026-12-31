@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0" || exit /b 1
+cd /d "%~dp0..\.." || exit /b 1
 where node >nul 2>nul || goto :node
 node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 20 ? 0 : 1)" || goto :node
 node -e "const es = require('esbuild'); if (es.version !== require('./package.json').devDependencies.esbuild) process.exit(1); es.transformSync('0')" >nul 2>nul

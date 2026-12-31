@@ -7,9 +7,9 @@ import { generate, root, scriptName, test, versionOf } from './build.js';
 
 const origin = 'https://github.com/ONO-s-Not-Organization/TXD-s-Twitter-or-X-s-Downloader.git';
 const inputs = ['src/*.js', 'src/ui/style.css', 'src/header.txt',
-  'tools/build.js', 'tools/release.js', 'tools/upstream.js', '一键检查上游更新.cmd',
+  'tools/build.js', 'tools/release.js', 'tools/upstream.js', 'tools/windows/*.cmd',
   'tests/release.test.js', 'package.json', 'package-lock.json', '.gitignore',
-  '.gitattributes', 'README.md', '一键推送GitHub.cmd', scriptName];
+  '.gitattributes', 'README.md', 'docs/*.md', scriptName];
 const git = (...args) => execFileSync('git', args, {
   cwd: root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit']
 }).trim();
